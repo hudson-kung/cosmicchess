@@ -1,0 +1,1340 @@
+/* Cosmic Chess UI: board rendering, input, bots, game flow. */
+(() => {
+  'use strict';
+  const C = CosmicChessModule();
+  const { WHITE, BLACK, PAWN, KING } = C;
+  const $ = id => document.getElementById(id);
+
+  // Ratings are on the same scale as the Custom bot: each fixed bot uses the same settings
+  // as Custom at that rating. Quasar and Cosmo think longer than Custom's top setting;
+  // Cosmo's 4000 is a chosen label, not a measured rating.
+  const BOTS = [
+    // Anti-bot: always plays the move its search rates worst for itself.
+    { name: 'Aura Loss Alfred', initials: 'AL', color: '#5b5f7a', level: 0, elo: 1,
+      desc: 'Always plays the worst move it can find.',
+      opts: { worst: true, depth: 3, timeMs: 3000 } },
+    { name: 'Pip', initials: 'Pi', color: '#4caf7a', level: 1, elo: 400, desc: 'Just learned how the pieces move.',
+      opts: { depth: 1, noise: 250, randomChance: 0.35, timeMs: 2000 } },
+    { name: 'Comet', initials: 'Co', color: '#4f9dff', level: 2, elo: 950, desc: 'Quick and careless. Misses tactics.',
+      opts: { depth: 2, noise: 110, randomChance: 0.05, timeMs: 3000 } },
+    { name: 'Orbit', initials: 'Or', color: '#a77bff', level: 3, elo: 1500, desc: 'A steady club player.',
+      opts: { depth: 3, noise: 35, timeMs: 4000, useBook: true } },
+    { name: 'Nebula', initials: 'Ne', color: '#ff8a5c', level: 4, elo: 2100, desc: 'Sharp tactician. Punishes mistakes.',
+      opts: { depth: 7, timeMs: 1000, useBook: true } },
+    { name: 'Quasar', initials: 'Qu', color: '#ff4f86', level: 5, elo: 2350, desc: 'Thinks deep. Bring your best game.',
+      opts: { timeMs: 2500, useBook: true } },
+    // Super bot: no random moves, no opening book, no deliberate errors. It always plays the move
+    // its own search rates best, with far more thinking time than the others.
+    { name: 'Cosmo', initials: 'Cm', color: '#c98a00', img: 'avatars/cosmo.webp', level: 5, elo: 4000, super: true,
+      desc: 'Always plays its best move. Thinks up to 7 seconds.',
+      opts: { timeMs: 7000 } },
+  ];
+  // Custom bot: the player picks a rating and it is turned into engine settings.
+  // Up to 1700 the bot searches shallowly with random error and some random moves;
+  // above that it plays its real best move with more and more thinking time.
+  const CUSTOM = { name: 'Custom', initials: 'Cu', color: '#22a39a', level: 3, custom: true,
+    desc: 'Pick its rating, from 100 to 2400.', opts: {} };
+  BOTS.push(CUSTOM);
+  const ELO_MIN = 100, ELO_MAX = 2400;
+  const ELO_WEAK = [ // [rating, randomChance, depth, noise]
+    [100, 0.65, 1, 450], [400, 0.35, 1, 260], [700, 0.15, 2, 160],
+    [1000, 0.05, 2, 100], [1300, 0.02, 3, 55], [1700, 0, 3, 18],
+  ];
+  const ELO_STRONG = [ // [rating, maxDepth, timeMs]
+    [1700, 4, 350], [1900, 5, 600], [2100, 7, 1000], [2250, 9, 1800], [2400, 64, 3000],
+  ];
+  function eloSettings(elo) {
+    const lerp = (table, col) => {
+      for (let i = 0; i < table.length - 1; i++) {
+        const [e0] = table[i], [e1] = table[i + 1];
+        if (elo < e1) {
+          const t = (elo - e0) / (e1 - e0);
+          return col === 2 && table === ELO_WEAK ? table[i][2] : table[i][col] + t * (table[i + 1][col] - table[i][col]);
+        }
+      }
+      return table[table.length - 1][col];
+    };
+    if (elo < 1700) {
+      return { randomChance: lerp(ELO_WEAK, 1), depth: lerp(ELO_WEAK, 2), noise: Math.round(lerp(ELO_WEAK, 3)),
+        timeMs: 4000, useBook: elo >= 1200 };
+    }
+    const lower = ELO_STRONG.filter(r => r[0] <= elo).pop();
+    return { depth: lower[1], timeMs: Math.round(lerp(ELO_STRONG, 2)), useBook: true };
+  }
+  const eloTier = e => e < 600 ? 'Beginner' : e < 1000 ? 'Casual' : e < 1400 ? 'Intermediate'
+    : e < 1800 ? 'Club player' : e < 2100 ? 'Advanced' : 'Expert';
+  function setCustomElo(elo) {
+    elo = Math.max(ELO_MIN, Math.min(ELO_MAX, Math.round(elo / 50) * 50));
+    CUSTOM.elo = elo;
+    CUSTOM.name = `Custom ${elo}`;
+    CUSTOM.level = Math.max(1, Math.min(5, Math.round((elo - ELO_MIN) / 500) + 1));
+    CUSTOM.opts = eloSettings(elo);
+  }
+
+  const HINT_OPTS = { depth: 7, timeMs: 900 };
+  // ---- Piece artwork: hand-made SVG pieces (100x100 box), shaded with gradients ----
+  const BASE = '<path class="pc-fill" d="M22 91h56a5 5 0 0 0 5-5v-1a5 5 0 0 0-5-5H22a5 5 0 0 0-5 5v1a5 5 0 0 0 5 5z"/>';
+  const SMALL_BASE = '<path class="pc-fill" d="M27 91h46a5 5 0 0 0 5-5v-1a5 5 0 0 0-5-5H27a5 5 0 0 0-5 5v1a5 5 0 0 0 5 5z"/>';
+  const PIECE_ART = [
+    '',
+    // pawn
+    SMALL_BASE +
+    '<path class="pc-fill" d="M31 80C34 69 40 62 42 55h16c2 7 8 14 11 25z"/>' +
+    '<ellipse class="pc-fill" cx="50" cy="54" rx="14" ry="4.5"/>' +
+    '<circle class="pc-fill" cx="50" cy="38" r="13.5"/>' +
+    '<path class="pc-shine" d="M43 33a8 8 0 0 1 6-6"/>',
+    // knight
+    BASE +
+    '<path class="pc-fill" d="M71 80C73 63 73 47 66 34C60 22 51 17 43 17L39 9L34 18C27 22 23 30 21 39L15 49C13 53 16 58 21 57L30 54C35 53 39 51 43 47C42 59 36 67 30 80z"/>' +
+    '<path class="pc-line" d="M44 24C55 26 63 36 65 50"/>' +
+    '<path class="pc-line" d="M21 51l4-1"/>' +
+    '<circle class="pc-detail" cx="34" cy="32" r="3"/>',
+    // bishop
+    BASE +
+    '<path class="pc-fill" d="M33 80C36 70 42 65 43 59h14c1 6 7 11 10 21z"/>' +
+    '<ellipse class="pc-fill" cx="50" cy="57" rx="15" ry="4.5"/>' +
+    '<path class="pc-fill" d="M50 18C62 27 67 37 63 46C61 51 57 53 50 53C43 53 39 51 37 46C33 37 38 27 50 18z"/>' +
+    '<circle class="pc-fill" cx="50" cy="13.5" r="4.5"/>' +
+    '<path class="pc-line" d="M57 28L48 38"/>',
+    // rook
+    BASE +
+    '<path class="pc-fill" d="M30 80L33 48h34l3 32z"/>' +
+    '<path class="pc-fill" d="M27 49h46v-6H27z"/>' +
+    '<path class="pc-fill" d="M28 43V20h10v8h7v-8h10v8h7v-8h10v23z"/>' +
+    '<path class="pc-line" d="M34 62h32"/>',
+    // queen
+    BASE +
+    '<path class="pc-fill" d="M32 80C36 70 40 65 41 59h18c1 6 5 11 9 21z"/>' +
+    '<path class="pc-fill" d="M31 58L22 30L35 39L37 24L45 36L50 18L55 36L63 24L65 39L78 30L69 58z"/>' +
+    '<ellipse class="pc-fill" cx="50" cy="58" rx="20" ry="4.5"/>' +
+    '<circle class="pc-fill" cx="22" cy="29" r="4.5"/><circle class="pc-fill" cx="37" cy="23" r="4.5"/>' +
+    '<circle class="pc-fill" cx="50" cy="16.5" r="5"/><circle class="pc-fill" cx="63" cy="23" r="4.5"/>' +
+    '<circle class="pc-fill" cx="78" cy="29" r="4.5"/>' +
+    '<path class="pc-line" d="M36 50q14 -4 28 0"/>',
+    // king
+    BASE +
+    '<path class="pc-fill" d="M32 80C36 70 40 65 41 59h18c1 6 5 11 9 21z"/>' +
+    '<path class="pc-fill" d="M30 57C22 45 28 31 41 34C43 30 46 28 50 28C54 28 57 30 59 34C72 31 78 45 70 57z"/>' +
+    '<ellipse class="pc-fill" cx="50" cy="58" rx="20" ry="4.5"/>' +
+    '<path class="pc-fill" d="M47 28V21h-6v-6h6V8h6v7h6v6h-6v7z"/>' +
+    '<path class="pc-line" d="M50 34v20"/>',
+  ];
+  const PIECE_DEFS =
+    '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>' +
+    '<linearGradient id="pcGradW" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stop-color="#ffffff"/>' +
+    '<stop offset="0.55" stop-color="#f1ecfb"/><stop offset="1" stop-color="#c9bfe3"/></linearGradient>' +
+    '<linearGradient id="pcGradB" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stop-color="#5b4b8a"/>' +
+    '<stop offset="0.5" stop-color="#2c2347"/><stop offset="1" stop-color="#140f22"/></linearGradient>' +
+    '</defs></svg>';
+  document.body.insertAdjacentHTML('afterbegin', PIECE_DEFS);
+  const pieceSvg = (type, color) =>
+    `<svg class="pc pc-${color === WHITE ? 'w' : 'b'}" viewBox="0 0 100 100" aria-hidden="true">${PIECE_ART[type]}</svg>`;
+  const PIECE_NAME = ['', 'pawn', 'knight', 'bishop', 'rook', 'queen', 'king'];
+  const VALUE = [0, 1, 3, 3, 5, 9, 0];
+  const START_COUNT = [0, 8, 2, 2, 2, 1, 1];
+
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem('cosmicchess.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem('cosmicchess.' + k, JSON.stringify(v)); } catch { /* ignore */ } },
+  };
+
+  const G = {
+    pos: new C.Position(),
+    startFen: C.START_FEN,
+    uci: [], san: [],
+    playerColor: WHITE,
+    botIdx: (() => {
+      // The choice is remembered by name; older versions stored a list position instead.
+      const old = ['Pip', 'Comet', 'Orbit', 'Nebula', 'Quasar', 'Custom'][store.get('bot', 2)];
+      let name = store.get('botName', old || 'Orbit');
+      if (name === 'Zenith') name = 'Cosmo'; // renamed
+      if (name === 'Blackhole') name = 'Aura Loss Alfred'; // renamed
+      const i = BOTS.findIndex(b => (b.custom ? 'Custom' : b.name) === name);
+      return i >= 0 ? i : BOTS.findIndex(b => b.name === 'Orbit');
+    })(),
+    customElo: store.get('elo', 1200),
+    colorChoice: store.get('color', 'w'),
+    userFlip: false,
+    over: null, started: false,
+    selected: -1, targets: [], legal: [],
+    lastMove: null, hint: null,
+    thinking: false, pendingPromo: null,
+    soundOn: store.get('sound', true),
+    markersOn: store.get('markers', true),
+    customMarks: store.get('customMarks', false),
+    // Bot vs bot: mode is the setup choice; watch holds { [WHITE]: botIndex, [BLACK]: botIndex } during a match.
+    mode: store.get('mode', 'play'),
+    watchPick: (() => {
+      const pick = store.get('watchPick', { w: 'Aura Loss Alfred', b: 'Pip' });
+      for (const k of ['w', 'b']) if (pick[k] === 'Blackhole') pick[k] = 'Aura Loss Alfred'; // renamed
+      return pick;
+    })(),
+    speed: store.get('speed', 'normal'),
+    watch: null, paused: false,
+    evalCp: 0,
+    analysis: [], marks: [], gameId: 0, reviewBusy: false, popped: new Set(),
+    // Both sides: moves ahead of the shown position (after stepping back), next move first,
+    // and the players and result of a game loaded from a PGN.
+    future: [], pgn: null, modalCloses: false,
+  };
+
+  // ---------------- Engine workers (one plays, one reviews moves) ----------------
+  let reqSeq = 0;
+  function makeEngine() {
+    const eng = { w: null, pending: new Map() };
+    eng.start = () => {
+      try {
+        const src = `const C = (${CosmicChessModule.toString()})();\n(${cosmicWorkerMain.toString()})(C);`;
+        eng.w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+        eng.w.onmessage = e => {
+          const cb = eng.pending.get(e.data.id);
+          if (!cb) return;
+          eng.pending.delete(e.data.id);
+          cb(e.data.error ? null : e.data.result, e.data.error);
+        };
+        eng.w.onerror = () => { eng.w = null; };
+      } catch {
+        eng.w = null;
+      }
+    };
+    eng.ask = (msg, cb) => {
+      const id = msg.id = ++reqSeq;
+      eng.pending.set(id, cb);
+      if (eng.w) { eng.w.postMessage(msg); return id; }
+      // Fallback: search on the page (UI pauses briefly while the bot thinks).
+      setTimeout(() => {
+        if (!eng.pending.has(id)) return;
+        eng.pending.delete(id);
+        const pos = new C.Position(msg.startFen);
+        for (const u of msg.moves) pos.makeMove(pos.moveFromUci(u));
+        if (msg.type === 'analyze') return cb(C.analyze(pos, msg.opts));
+        const r = C.think(pos, msg.opts);
+        cb(r && { uci: r.uci, score: r.score, depth: r.depth });
+      }, 30);
+      return id;
+    };
+    eng.cancel = () => {
+      if (eng.pending.size && eng.w) { eng.w.terminate(); eng.start(); }
+      eng.pending.clear();
+    };
+    eng.clear = () => { if (eng.w) eng.w.postMessage({ type: 'clear' }); else C.clearTT(); };
+    eng.start();
+    return eng;
+  }
+  const botEngine = makeEngine(), reviewEngine = makeEngine();
+
+  function askEngine(opts, cb) {
+    return botEngine.ask({ startFen: G.startFen, moves: G.uci.slice(), opts }, cb);
+  }
+
+  function cancelEngine() {
+    botEngine.cancel();
+    G.thinking = false;
+    G.botToken = (G.botToken || 0) + 1;
+  }
+
+  // ---------------- Move review (brilliant … blunder markers) ----------------
+  const BOOK_SVG = '<svg viewBox="0 0 16 16" width="62%" height="62%" aria-hidden="true"><path fill="currentColor" d="M1.5 3.2C3.6 2.3 5.8 2.4 7.5 4v9.6c-1.7-1.4-3.9-1.6-6-.8zM14.5 3.2c-2.1-.9-4.3-.8-6 .8v9.6c1.7-1.4 3.9-1.6 6-.8z"/></svg>';
+  const MARKS = {
+    spectacular: { sym: '!!!', label: 'Spectacular', phrase: 'SPECTACULAR!' },
+    brilliant: { sym: '!!', label: 'Brilliant', phrase: 'brilliant!' },
+    great: { sym: '!', label: 'Great move', phrase: 'a great move' },
+    best: { sym: '★', label: 'Best move', phrase: 'the best move' },
+    excellent: { sym: '✓', label: 'Excellent', phrase: 'excellent' },
+    good: { sym: '✓', label: 'Good', phrase: 'good' },
+    book: { sym: BOOK_SVG, label: 'Book move', phrase: 'a book move' },
+    forced: { sym: '→', label: 'Forced', phrase: 'the only legal move' },
+    inaccuracy: { sym: '?!', label: 'Inaccuracy', phrase: 'an inaccuracy' },
+    mistake: { sym: '?', label: 'Mistake', phrase: 'a mistake' },
+    blunder: { sym: '??', label: 'Blunder', phrase: 'a blunder' },
+    catastrophe: { sym: '???', label: 'Catastrophe', phrase: 'a CATASTROPHE' },
+  };
+  const BASE_ORDER = ['brilliant', 'great', 'best', 'excellent', 'good', 'book', 'inaccuracy', 'mistake', 'blunder'];
+  const reviewOrder = () => (G.customMarks ? ['spectacular', ...BASE_ORDER, 'catastrophe'] : BASE_ORDER);
+  // Custom move markers: a move can carry an extra, stronger rating that only shows when the
+  // setting is on, so switching it doesn't need the game to be analysed again.
+  const markCls = mk => (G.customMarks && mk.extra ? mk.extra : mk.cls);
+  const REVIEW_OPTS = { timeMs: 450, secondMs: 250 };
+  const badgeHtml = (cls, extra = '') =>
+    `<span class="badge ${cls} ${extra}" title="${MARKS[cls].label}">${MARKS[cls].sym}</span>`;
+  const winProb = cp => (cp > C.MATE_BOUND ? 1 : cp < -C.MATE_BOUND ? 0 : 1 / (1 + Math.exp(-0.00368208 * cp)));
+  const startSide = () => (G.startFen.split(' ')[1] === 'b' ? BLACK : WHITE);
+  const sideAt = ply => startSide() ^ (ply & 1);
+  // The whole line: the moves played to reach the shown position, then any moves ahead of it.
+  const lineUci = () => (G.future.length ? G.uci.concat(G.future.map(f => f.uci)) : G.uci);
+  const lineSan = () => (G.future.length ? G.san.concat(G.future.map(f => f.san)) : G.san);
+
+  function positionAt(ply) {
+    const p = new C.Position(G.startFen), line = lineUci();
+    for (let k = 0; k < ply; k++) p.makeMove(p.moveFromUci(line[k]));
+    return p;
+  }
+
+  function resetReview(keepPlies) {
+    reviewEngine.cancel();
+    G.reviewBusy = false;
+    G.analysis.length = Math.min(G.analysis.length, keepPlies + 1);
+    G.marks.length = Math.min(G.marks.length, keepPlies);
+  }
+
+  // Analyse positions one by one in the background; each move is classified once the
+  // positions before and after it are both analysed.
+  function requestReview() {
+    if (G.reviewBusy || !reviewEngine.w || !G.started) return;
+    const line = lineUci();
+    let i = 0;
+    while (i <= line.length && G.analysis[i]) i++;
+    if (i > line.length) return;
+    G.reviewBusy = true;
+    const gid = G.gameId, moves = line.slice(0, i), key = moves.join(' ');
+    reviewEngine.ask({ type: 'analyze', startFen: G.startFen, moves, opts: REVIEW_OPTS }, r => {
+      G.reviewBusy = false;
+      if (gid !== G.gameId || lineUci().slice(0, i).join(' ') !== key) { requestReview(); return; }
+      G.analysis[i] = r || { failed: true };
+      if (r) {
+        if (i > 0) classify(i - 1);
+        if (i === G.uci.length) { G.evalCp = sideAt(i) === WHITE ? r.score : -r.score; renderEval(); }
+        renderReview();
+      }
+      requestReview();
+    });
+  }
+
+  function isSacrifice(j) {
+    const pos = positionAt(j);
+    const m = pos.moveFromUci(lineUci()[j]);
+    if (!m || C.movePromo(m)) return 0;
+    const from = C.moveFrom(m), to = C.moveTo(m), mover = pos.side;
+    const t = C.typeOf(pos.board[from]);
+    if (t === PAWN || t === KING) return 0;
+    const capT = C.moveFlags(m) & C.F_EP ? PAWN : C.typeOf(pos.board[to]);
+    pos.makeMove(m);
+    const att = pos.minAttacker(to, mover ^ 1);
+    if (!att) return 0;
+    const defended = pos.isAttacked(to, mover);
+    if (att === KING && defended) return 0;
+    const net = (defended ? C.VAL[t] - C.VAL[att] : C.VAL[t]) - (capT ? C.VAL[capT] : 0);
+    return net >= 200 ? net : 0; // material given up, or 0 if this isn't a sacrifice
+  }
+
+  // Material balance (centipawns) for the side making move j, before it moves. A sacrifice
+  // only counts as brilliant when that side wasn't already well ahead.
+  function materialLead(j) {
+    const pos = positionAt(j);
+    let lead = 0;
+    for (const p of pos.board) if (p) lead += (C.colorOf(p) === pos.side ? 1 : -1) * C.VAL[C.typeOf(p)];
+    return lead;
+  }
+
+  const isRecapture = j => {
+    const san = lineSan(), uci = lineUci();
+    return j > 0 && san[j].includes('x') && san[j - 1].includes('x') && uci[j].slice(2, 4) === uci[j - 1].slice(2, 4);
+  };
+
+  function classify(j) {
+    const A = G.analysis[j], B = G.analysis[j + 1];
+    if (!A || !B || A.failed || B.failed || G.marks[j]) return;
+    const line = lineUci(), uci = line[j];
+    const bestS = A.score;
+    const played = uci === A.best ? bestS : -B.score;
+    const loss = Math.max(0, winProb(bestS) - winProb(played));
+    const isBest = uci === A.best || loss < 0.004;
+    let cls, sac = 0;
+    const onlyMove = A.second != null && winProb(bestS) - winProb(A.second) >= 0.18;
+    if (G.startFen === C.START_FEN && C.isBookMove(line.slice(0, j).join(' '), uci)) cls = 'book';
+    else if (A.legalCount === 1) cls = 'forced';
+    else if (loss <= 0.02 && winProb(played) >= 0.5 && materialLead(j) < 300 && (sac = isSacrifice(j))) cls = 'brilliant';
+    else if (isBest && onlyMove && winProb(bestS) >= 0.35 && !isRecapture(j)) cls = 'great';
+    else if (isBest) cls = 'best';
+    else if (loss <= 0.02) cls = 'excellent';
+    else if (loss <= 0.05) cls = 'good';
+    else if (loss <= 0.10) cls = 'inaccuracy';
+    else if (loss <= 0.20) cls = 'mistake';
+    else cls = 'blunder';
+    // Spectacular: a brilliant sacrifice of a rook or more, the only move that works, or one that
+    // starts a forced mate. Catastrophe: a blunder that throws the game away: winning (or level)
+    // to lost, walking into a forced mate, or missing a forced mate of your own.
+    let extra = null;
+    if (cls === 'brilliant' && (sac >= 400 || onlyMove || played > C.MATE_BOUND)) extra = 'spectacular';
+    else if (cls === 'blunder' && (loss >= 0.4 || (played < -C.MATE_BOUND && bestS > -C.MATE_BOUND) ||
+      (bestS > C.MATE_BOUND && winProb(played) < 0.8))) extra = 'catastrophe';
+    let bestSan = null;
+    if (A.best && !isBest) {
+      const p = positionAt(j), bm = p.moveFromUci(A.best);
+      if (bm) bestSan = p.san(bm);
+    }
+    G.marks[j] = { cls, extra, loss, bestSan, at: Date.now() };
+  }
+
+  function coachRow(j) {
+    const who = escapeHtml(sideName(sideAt(j)));
+    const mk = G.marks[j];
+    if (!mk) {
+      const pending = G.analysis[j] && G.analysis[j].failed ? '' : ' <span class="muted">· rating…</span>';
+      return `<div class="coach-row"><span class="badge pending">…</span><span>${who}: <b>${G.san[j]}</b>${pending}</span></div>`;
+    }
+    const cls = markCls(mk);
+    const better = mk.bestSan && ['good', 'inaccuracy', 'mistake', 'blunder', 'catastrophe'].includes(cls)
+      ? ` Best was <b>${mk.bestSan}</b>.` : '';
+    return `<div class="coach-row">${badgeHtml(cls)}<span>${who}: <b>${G.san[j]}</b> is ${MARKS[cls].phrase}${MARKS[cls].phrase.endsWith('!') ? '' : '.'}${better}</span></div>`;
+  }
+
+  function renderCoach() {
+    const n = G.uci.length;
+    $('coach').innerHTML = [n - 2, n - 1].filter(j => j >= 0).map(coachRow).join('');
+  }
+
+  function reviewStats() {
+    const stats = [{ counts: {}, acc: [] }, { counts: {}, acc: [] }];
+    G.marks.forEach((mk, j) => {
+      if (!mk) return;
+      const st = stats[sideAt(j)];
+      const cls = markCls(mk);
+      st.counts[cls] = (st.counts[cls] || 0) + 1;
+      const acc = mk.cls === 'book' || mk.cls === 'forced' ? 100
+        : 103.1668 * Math.exp(-0.04354 * mk.loss * 100) - 3.1669;
+      st.acc.push(Math.max(0, Math.min(100, acc)));
+    });
+    return stats;
+  }
+
+  function renderStats() {
+    const el = $('modalStats');
+    const st = reviewStats();
+    // Columns: you then the bot, or White then Black in bot vs bot.
+    const byColour = G.watch || both();
+    const colA = byColour ? WHITE : G.playerColor, colB = colA ^ 1;
+    const you = st[colA], bot = st[colB];
+    const headA = byColour ? escapeHtml(sideName(WHITE)) : 'You', headB = byColour ? escapeHtml(sideName(BLACK)) : BOTS[G.botIdx].name;
+    const avg = a => (a.length ? (a.reduce((x, y) => x + y, 0) / a.length).toFixed(1) : '–');
+    const done = G.marks.filter(Boolean).length;
+    el.innerHTML = `<table class="stats"><thead><tr><th></th><th>${headA}</th><th>${headB}</th></tr></thead><tbody>
+      <tr class="acc"><td>Accuracy</td><td>${avg(you.acc)}</td><td>${avg(bot.acc)}</td></tr>
+      ${reviewOrder().map(c => {
+        const a = you.counts[c] || 0, b = bot.counts[c] || 0;
+        return `<tr class="${a + b ? '' : 'zero'}"><td>${badgeHtml(c)}${MARKS[c].label}</td><td>${a}</td><td>${b}</td></tr>`;
+      }).join('')}</tbody></table>` +
+      (done < lineUci().length ? `<div class="stats-note">Reviewing moves… ${done}/${lineUci().length}</div>` : '');
+  }
+
+  function renderReview() {
+    renderSquares();
+    renderMoves();
+    renderCoach();
+    if (!$('modal').hidden) renderStats();
+  }
+
+  // ---------------- Helpers ----------------
+  const flipped = () => (G.playerColor === BLACK) !== G.userFlip;
+  const toDisp = sq => (flipped() ? 63 - sq : sq);
+  const botColor = () => G.playerColor ^ 1;
+  // "Both sides" practice: you move for White and Black, and no bot plays.
+  const both = () => G.mode === 'both';
+  const playerTurn = () => !G.watch && G.started && !G.over && !G.thinking && (both() || G.pos.side === G.playerColor);
+  const colorWord = c => (c === WHITE ? 'White' : 'Black');
+  const botByName = name => {
+    const i = BOTS.findIndex(b => (b.custom ? 'Custom' : b.name) === name);
+    return i >= 0 ? i : 0;
+  };
+  // The bots of a bot-vs-bot match: the running match, or the picks shown on the setup screen.
+  const watchBots = () => G.watch || (!G.started && G.mode === 'watch'
+    ? { [WHITE]: botByName(G.watchPick.w), [BLACK]: botByName(G.watchPick.b) } : null);
+  // Index of the bot playing `color`, or -1 when that side is you.
+  const botIdxFor = color => {
+    if (both()) return -1;
+    const w = watchBots();
+    if (w) return w[color];
+    return color === G.playerColor ? -1 : G.botIdx;
+  };
+  // A bot's avatar: its picture if it has one, otherwise its initials on its colour.
+  const avatarHtml = b => (b.img
+    ? `<div class="avatar pic" style="background-color:${b.color}"><img src="${b.img}" alt="" draggable="false"></div>`
+    : `<div class="avatar" style="background:${b.color}">${b.initials}</div>`);
+  function setAvatar(el, b) {
+    el.className = 'avatar' + (b.img ? ' pic' : '');
+    el.style.background = b.color;
+    el.innerHTML = b.img ? `<img src="${b.img}" alt="" draggable="false">` : b.initials;
+  }
+  const botLabel = b => (b.custom ? `Custom ${b.elo}` : b.name);
+  // Name of whoever plays `color`; in bot vs bot the colour is added so Pip vs Pip stays clear.
+  const sideName = color => {
+    const i = botIdxFor(color);
+    if (i < 0) return both() ? (G.pgn ? G.pgn.names[color] : colorWord(color)) : 'You';
+    return G.watch ? `${botLabel(BOTS[i])} (${colorWord(color)})` : BOTS[i].name;
+  };
+  const WATCH_DELAY = { slow: 1800, normal: 700, fast: 150 };
+  const escapeHtml = t => String(t).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+
+  function sqFromPoint(x, y) {
+    const r = $('board').getBoundingClientRect();
+    const col = Math.floor(((x - r.left) / r.width) * 8);
+    const row = Math.floor(((y - r.top) / r.height) * 8);
+    if (col < 0 || col > 7 || row < 0 || row > 7) return -1;
+    return toDisp(row * 8 + col); // toDisp is its own inverse
+  }
+
+  // ---------------- Sound ----------------
+  let actx = null;
+  function sound(kind) {
+    if (!G.soundOn) return;
+    try {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      const t = actx.currentTime, o = actx.createOscillator(), g = actx.createGain();
+      o.type = 'triangle';
+      o.frequency.value = { move: 340, cap: 210, check: 560, end: 260 }[kind] || 340;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.22, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + (kind === 'end' ? 0.5 : 0.13));
+      o.connect(g).connect(actx.destination);
+      o.start(t); o.stop(t + 0.55);
+    } catch { /* audio not available */ }
+  }
+
+  // ---------------- Rendering ----------------
+  function renderSquares() {
+    const sqEl = $('squares');
+    sqEl.innerHTML = '';
+    const checkSq = !G.over || G.over.reason === 'checkmate'
+      ? (G.pos.inCheck() ? G.pos.kingSq[G.pos.side] : -1) : -1;
+    const dotSet = new Set(G.targets);
+    // Markers stay on both of the last two moves (yours and the bot's), each on the square it landed on.
+    const badgeSquares = new Map();
+    for (const j of [G.uci.length - 2, G.uci.length - 1]) {
+      if (j >= 0 && G.marks[j]) badgeSquares.set(C.sqFromName(G.uci[j].slice(2, 4)), j);
+    }
+    const pu = G.uci[G.uci.length - 2];
+    const prevMove = pu ? { from: C.sqFromName(pu.slice(0, 2)), to: C.sqFromName(pu.slice(2, 4)) } : null;
+    for (let d = 0; d < 64; d++) {
+      const sq = toDisp(d), r = sq >> 3, c = sq & 7;
+      const el = document.createElement('div');
+      el.className = 'sq ' + ((r + c) & 1 ? 'dark' : 'light');
+      el.dataset.sq = sq;
+      if (G.lastMove && (sq === G.lastMove.from || sq === G.lastMove.to)) el.classList.add('last');
+      else if (prevMove && (sq === prevMove.from || sq === prevMove.to)) el.classList.add('prev');
+      if (sq === G.selected) el.classList.add('sel');
+      if (G.hint && (sq === G.hint.from || sq === G.hint.to)) el.classList.add('hint');
+      if (sq === checkSq) el.classList.add('check');
+      if (dotSet.has(sq)) {
+        const dot = document.createElement('div');
+        dot.className = 'dot' + (G.pos.board[sq] || (G.pos.ep === sq && C.typeOf(G.pos.board[G.selected]) === PAWN) ? ' cap' : '');
+        el.appendChild(dot);
+      }
+      if (badgeSquares.has(sq)) {
+        const j = badgeSquares.get(sq);
+        el.insertAdjacentHTML('beforeend', badgeHtml(markCls(G.marks[j]), 'board-badge' + (G.popped.has(j) ? '' : ' pop')));
+        G.popped.add(j);
+      }
+      if ((d & 7) === 0) el.insertAdjacentHTML('beforeend', `<span class="coord rank">${8 - r}</span>`);
+      if (d >> 3 === 7) el.insertAdjacentHTML('beforeend', `<span class="coord file">${'abcdefgh'[c]}</span>`);
+      sqEl.appendChild(el);
+    }
+  }
+
+  const pieceEls = new Map();
+  function placeEl(el, sq) {
+    const d = toDisp(sq);
+    el.style.left = (d & 7) * 12.5 + '%';
+    el.style.top = (d >> 3) * 12.5 + '%';
+  }
+
+  function renderPieces(anim) {
+    const layer = $('pieces');
+    layer.innerHTML = '';
+    pieceEls.clear();
+    const b = G.pos.board;
+    for (let sq = 0; sq < 64; sq++) {
+      const p = b[sq];
+      if (!p) continue;
+      const el = document.createElement('div');
+      el.className = 'piece ' + (C.colorOf(p) === WHITE ? 'w' : 'b');
+      el.innerHTML = pieceSvg(C.typeOf(p), C.colorOf(p));
+      const startSq = anim && anim.has(sq) ? anim.get(sq) : sq;
+      placeEl(el, startSq);
+      layer.appendChild(el);
+      pieceEls.set(sq, el);
+      if (startSq !== sq) {
+        el.style.zIndex = 5;
+        el.getBoundingClientRect(); // flush so the transition runs
+        placeEl(el, sq);
+      }
+    }
+  }
+
+  function renderBars() {
+    const bottomColor = flipped() ? BLACK : WHITE;
+    const setBar = (pre, color) => {
+      const idx = botIdxFor(color), isPlayer = idx < 0, bot = BOTS[idx];
+      const av = $(pre + 'Avatar'), name = $(pre + 'Name');
+      if (isPlayer && both() && G.pgn) {
+        const n = G.pgn.names[color], elo = G.pgn.elos[color];
+        av.className = 'avatar'; av.style.background = color === WHITE ? '#8c86b8' : '#3a335c';
+        av.textContent = n.replace(/[^A-Za-z0-9]/g, '').slice(0, 2) || '?';
+        name.innerHTML = `${escapeHtml(n)}${elo ? ` <span class="rating" title="Rating">${escapeHtml(elo)}</span>` : ''}` +
+          ` <small>${color === WHITE ? 'White' : 'Black'}</small>`;
+      } else if (isPlayer) {
+        av.className = 'avatar you'; av.style.background = ''; av.textContent = 'You';
+        name.innerHTML = `You <small>${color === WHITE ? 'White' : 'Black'}</small>`;
+      } else {
+        setAvatar(av, bot);
+        name.innerHTML = `${bot.custom ? 'Custom bot' : bot.name} <span class="rating" title="Rating">${bot.elo}</span>` +
+          ` <small>${color === WHITE ? 'White' : 'Black'}</small>`;
+      }
+      $(pre + 'Captured').innerHTML = capturedHtml(color);
+    };
+    setBar('bottom', bottomColor);
+    setBar('top', bottomColor ^ 1);
+    // The thinking dots live in the top bar; move them to whichever bar the bot is in.
+    const th = $('thinking');
+    const thinker = watchBots() ? G.pos.side : botColor();
+    const botBar = bottomColor === thinker ? $('bottomBar') : $('topBar');
+    if (th.parentElement !== botBar) botBar.appendChild(th);
+    th.classList.toggle('on', G.thinking);
+  }
+
+  function capturedHtml(color) {
+    // Pieces of the opposite colour that `color` has captured, plus material lead.
+    const counts = [[0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0]];
+    for (const p of G.pos.board) if (p) counts[C.colorOf(p)][C.typeOf(p)]++;
+    const opp = color ^ 1;
+    let html = '';
+    for (const t of [PAWN, 2, 3, 4, 5]) {
+      const n = Math.max(0, START_COUNT[t] - counts[opp][t]);
+      html += pieceSvg(t, opp).repeat(n);
+    }
+    let mat = 0;
+    for (let t = 1; t <= 5; t++) mat += VALUE[t] * (counts[color][t] - counts[opp][t]);
+    if (mat > 0) html += `<span class="adv">+${mat}</span>`;
+    return html;
+  }
+
+  function renderMoves() {
+    const ol = $('moves');
+    ol.innerHTML = '';
+    const blackFirst = G.startFen.split(' ')[1] === 'b', off = blackFirst ? 1 : 0;
+    const sans = lineSan();
+    const list = blackFirst ? ['…', ...sans] : sans;
+    const nav = both() && G.started;
+    ol.classList.toggle('navigable', nav);
+    for (let i = 0; i < list.length; i += 2) {
+      const li = document.createElement('li');
+      const n = i / 2 + 1;
+      const cell = k => {
+        if (k >= list.length) return '<span class="mv"></span>';
+        const j = k - off; // index of the move in the line
+        if (j < 0) return `<span class="mv">${list[k]}</span>`;
+        const mk = G.marks[j];
+        const cls = j === G.uci.length - 1 ? ' cur' : j >= G.uci.length ? ' future' : '';
+        return `<span class="mv${cls}"${nav ? ` data-ply="${j + 1}"` : ''}>${mk ? badgeHtml(markCls(mk)) : ''}${list[k]}</span>`;
+      };
+      li.innerHTML = `<span class="num">${n}.</span>` + cell(i) + cell(i + 1);
+      ol.appendChild(li);
+    }
+    const cur = G.future.length && ol.querySelector('.mv.cur');
+    if (cur) ol.scrollTop = Math.max(0, cur.offsetTop - ol.offsetTop - ol.clientHeight / 2);
+    else if (!G.future.length) ol.scrollTop = ol.scrollHeight;
+    else ol.scrollTop = 0;
+  }
+
+  function renderEval() {
+    const cp = G.evalCp;
+    const pct = Math.abs(cp) > 90000 ? (cp > 0 ? 100 : 0) : 50 + 50 * Math.tanh(cp / 500);
+    $('evalFill').style.height = Math.max(2, Math.min(98, pct)) + '%';
+    $('evalFill').parentElement.classList.toggle('flipped', flipped());
+    const num = $('evalNum');
+    num.textContent = Math.abs(cp) > C.MATE_BOUND ? 'M' + Math.ceil((100000 - Math.abs(cp)) / 2)
+      : (Math.abs(cp) / 100).toFixed(1);
+    // Show the number at the end of the bar belonging to the side that is better.
+    num.classList.toggle('at-top', (cp >= 0) === flipped());
+    num.classList.toggle('dark', cp >= 0);
+  }
+
+  function setStatus(text, cls) {
+    const s = $('status');
+    s.textContent = text;
+    s.className = 'status' + (cls ? ' ' + cls : '');
+  }
+
+  function updateStatus() {
+    const bot = BOTS[G.botIdx];
+    if (!G.started) {
+      return setStatus(G.mode === 'watch' ? 'Pick two bots and press Start match.'
+        : both() ? 'Press Start board to move for both sides.' : 'Pick a bot and press New game.');
+    }
+    if (both()) {
+      if (G.over) {
+        return setStatus(G.over.winner === -1 ? `Draw by ${G.over.reason}.` : `${colorWord(G.over.winner)} wins by ${G.over.reason}.`, 'good');
+      }
+      const check = G.pos.inCheck();
+      const atEnd = G.pgn && !G.future.length && G.uci.length === G.pgn.plies && G.pgn.end;
+      if (atEnd) return setStatus(`End of the game: ${G.pgn.end}. You can keep playing moves from here.`, 'good');
+      return setStatus(`${sideName(G.pos.side)} to move${check ? ' (in check!)' : '.'}`, check ? 'alert' : '');
+    }
+    if (G.watch) {
+      if (G.over) {
+        return setStatus(G.over.winner === -1 ? `Draw by ${G.over.reason}.` : `${sideName(G.over.winner)} wins by ${G.over.reason}.`, 'good');
+      }
+      if (G.paused) return setStatus('Paused. Press Resume to continue.');
+      return setStatus(`${sideName(G.pos.side)} is thinking…`);
+    }
+    if (G.over) {
+      const msg = G.over.winner === -1 ? `Draw by ${G.over.reason}.`
+        : G.over.winner === G.playerColor ? `You win by ${G.over.reason}!` : `${bot.name} wins by ${G.over.reason}.`;
+      return setStatus(msg, G.over.winner === G.playerColor ? 'good' : G.over.winner === -1 ? '' : 'alert');
+    }
+    const check = G.pos.inCheck();
+    if (G.thinking) return setStatus(`${bot.name} is thinking…`);
+    if (G.pos.side === G.playerColor) return setStatus(check ? 'You are in check!' : 'Your move.', check ? 'alert' : '');
+    setStatus(`${bot.name} to move.`);
+  }
+
+  function updateButtons() {
+    const playerMoves = G.playerColor === WHITE || both() ? G.uci.length >= 1 : G.uci.length >= 2;
+    // A resignation is final: it can't be taken back with Undo.
+    $('undoBtn').disabled = !G.started || !playerMoves || !!(G.over && G.over.reason === 'resignation');
+    $('hintBtn').disabled = !playerTurn();
+    $('resignBtn').disabled = !G.started || !!G.over;
+    // Bot vs bot: Undo, Hint and Resign make way for Pause and Stop.
+    // Both sides: no Resign or Pause; Stop goes back to the menu.
+    const w = !!G.watch, practice = both() && G.started;
+    $('hintBtn').hidden = w;
+    $('undoBtn').hidden = w || practice; // ◀ steps back instead
+    $('resignBtn').hidden = w || practice;
+    $('navRow').hidden = !practice;
+    $('navFirst').disabled = $('navPrev').disabled = !G.uci.length;
+    $('navNext').disabled = $('navLast').disabled = !G.future.length;
+    $('reviewBtn').disabled = !lineUci().length;
+    $('pauseBtn').hidden = !w;
+    $('stopBtn').hidden = !w && !practice;
+    $('stopBtn').title = practice ? 'Clear the board and go back to the menu' : 'Stop the match and go back to the menu';
+    document.querySelector('.actions').classList.toggle('watching', w || practice);
+    $('pauseBtn').textContent = G.paused ? '▶ Resume' : '⏸ Pause';
+    $('pauseBtn').disabled = !w || !!G.over;
+  }
+
+  function render(anim) {
+    // While a game is being played the opponent/colour picker is hidden: the only way out is Resign.
+    const inGame = G.started && !G.over;
+    $('setupCard').hidden = inGame;
+    document.body.classList.toggle('in-game', inGame);
+    renderSquares();
+    renderPieces(anim);
+    renderBars();
+    renderMoves();
+    renderEval();
+    renderCoach();
+    updateStatus();
+    updateButtons();
+  }
+
+  // ---------------- Game flow ----------------
+  function newGame() {
+    cancelEngine();
+    botEngine.clear();
+    G.gameId++;
+    G.analysis = []; G.marks = []; G.popped = new Set();
+    resetReview(0);
+    G.paused = false;
+    if (G.mode === 'watch') {
+      G.watch = { [WHITE]: botByName(G.watchPick.w), [BLACK]: botByName(G.watchPick.b) };
+      G.playerColor = WHITE; // board orientation only
+    } else if (both()) {
+      G.watch = null;
+      G.playerColor = WHITE; // board orientation only
+    } else {
+      G.watch = null;
+      const choice = G.colorChoice === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : G.colorChoice;
+      G.playerColor = choice === 'w' ? WHITE : BLACK;
+    }
+    G.startFen = C.START_FEN;
+    G.pos = new C.Position(G.startFen);
+    G.uci = []; G.san = []; G.future = []; G.pgn = null;
+    G.over = null; G.started = true; G.userFlip = false;
+    G.selected = -1; G.targets = []; G.lastMove = null; G.hint = null; G.evalCp = 0;
+    hidePromo();
+    $('modal').hidden = true;
+    render();
+    maybeBotMove();
+    requestReview();
+  }
+
+  function goToMenu() {
+    cancelEngine();
+    G.gameId++;
+    resetReview(0);
+    G.analysis = []; G.marks = []; G.popped = new Set();
+    G.pos = new C.Position(C.START_FEN);
+    G.startFen = C.START_FEN;
+    G.uci = []; G.san = []; G.future = []; G.pgn = null;
+    G.started = false; G.over = null; G.userFlip = false; G.watch = null; G.paused = false;
+    G.selected = -1; G.targets = []; G.lastMove = null; G.hint = null; G.evalCp = 0;
+    if (G.mode !== 'play') G.playerColor = WHITE;
+    else if (G.colorChoice !== 'r') G.playerColor = G.colorChoice === 'w' ? WHITE : BLACK;
+    hidePromo();
+    $('modal').hidden = true;
+    render();
+  }
+
+  function applyMove(m, animate = true) {
+    if (G.future.length) {
+      if (G.future[0].uci === C.toUci(m)) G.future.shift();
+      else {
+        G.future = [];
+        if (G.pgn) G.pgn.plies = -1; // a new line: the game's ending no longer applies
+        resetReview(G.uci.length);
+        for (const j of [...G.popped]) if (j >= G.uci.length) G.popped.delete(j);
+      }
+    }
+    const legal = G.pos.legalMoves();
+    const san = G.pos.san(m, legal);
+    const from = C.moveFrom(m), to = C.moveTo(m), flags = C.moveFlags(m);
+    const anim = new Map([[to, from]]);
+    if (flags & C.F_CASTLE) {
+      const kingside = (to & 7) === 6;
+      anim.set(kingside ? to - 1 : to + 1, kingside ? to + 1 : to - 2);
+    }
+    G.pos.makeMove(m);
+    G.uci.push(C.toUci(m));
+    G.san.push(san);
+    G.lastMove = { from, to };
+    G.selected = -1; G.targets = []; G.hint = null;
+    const known = G.analysis[G.uci.length]; // already reviewed (stepping forward through a line)
+    if (known && !known.failed) G.evalCp = sideAt(G.uci.length) === WHITE ? known.score : -known.score;
+    const st = G.pos.status();
+    G.over = st.over ? st : null;
+    sound(st.over ? 'end' : st.check ? 'check' : flags & C.F_CAP ? 'cap' : 'move');
+    render(animate ? anim : null);
+    requestReview();
+    if (G.over) setTimeout(showGameOver, 600);
+    else maybeBotMove();
+  }
+
+  function maybeBotMove() {
+    if (G.over) return;
+    const mover = G.pos.side, idx = botIdxFor(mover);
+    if (idx < 0) return;
+    const bot = BOTS[idx];
+    // Two different bots share one engine: wipe its memory so each thinks with only its own search.
+    if (G.watch && G.watch[WHITE] !== G.watch[BLACK]) botEngine.clear();
+    G.thinking = true;
+    const token = G.botToken = (G.botToken || 0) + 1;
+    render();
+    const startedAt = Date.now();
+    const yourMove = G.uci.length - 1; // index of the move you just made, if any
+    const opts = Object.assign({}, bot.opts, {
+      bookLine: G.startFen === C.START_FEN ? G.uci.join(' ') : null,
+    });
+    askEngine(opts, (r, err) => {
+      if (!r) { G.thinking = false; setStatus('Bot error: ' + (err || 'no move'), 'alert'); return; }
+      const go = () => {
+        if (!G.thinking || token !== G.botToken) return; // cancelled meanwhile
+        const waited = Date.now() - startedAt;
+        if (G.watch) {
+          // Bot vs bot: hold the move while paused, and space moves out by the chosen speed.
+          if (G.paused || waited < WATCH_DELAY[G.speed]) { setTimeout(go, 80); return; }
+        } else {
+          const mk = yourMove >= 0 ? G.marks[yourMove] : null;
+          // With markers on, wait until your move is rated so you can see its marker before the reply.
+          const awaitingMark = G.markersOn && yourMove >= 0 && reviewEngine.w && !mk && waited < 3000;
+          const tooSoon = waited < 450 || (G.markersOn && mk && Date.now() - mk.at < 800);
+          if (awaitingMark || tooSoon) { setTimeout(go, 80); return; }
+        }
+        G.thinking = false;
+        const m = G.pos.moveFromUci(r.uci);
+        if (!m) { setStatus('Bot returned an illegal move.', 'alert'); return; }
+        if (r.depth > 0 && !bot.opts.noise) G.evalCp = mover === WHITE ? r.score : -r.score;
+        applyMove(m);
+      };
+      go();
+    });
+  }
+
+  function showGameOver() {
+    if (!G.over) return;
+    const bot = BOTS[G.botIdx];
+    const won = G.over.winner === G.playerColor, draw = G.over.winner === -1;
+    G.modalCloses = both();
+    $('modalAgain').textContent = G.modalCloses ? 'Keep analysing' : 'Rematch';
+    if (G.watch || both()) {
+      $('modalIcon').textContent = draw ? '🤝' : '🏆';
+      $('modalTitle').textContent = draw ? 'Draw' : `${sideName(G.over.winner)} wins`;
+    } else {
+      $('modalIcon').textContent = won ? '🏆' : draw ? '🤝' : '🌑';
+      $('modalTitle').textContent = won ? 'You win!' : draw ? 'Draw' : `${bot.name} wins`;
+    }
+    $('modalText').textContent = `${G.over.result} · ${G.over.reason[0].toUpperCase() + G.over.reason.slice(1)}`;
+    $('modal').hidden = false;
+    renderStats();
+  }
+
+  function undo() {
+    if (both()) { goTo(G.uci.length - 1); return; }
+    if ($('undoBtn').disabled) return;
+    cancelEngine();
+    hidePromo();
+    let poppedPlayer = false;
+    if (both()) { G.pos.undoMove(); G.uci.pop(); G.san.pop(); poppedPlayer = true; } // one move at a time
+    while (G.uci.length && !(poppedPlayer && G.pos.side === G.playerColor)) {
+      G.pos.undoMove();
+      G.uci.pop(); G.san.pop();
+      if (G.pos.side === G.playerColor) poppedPlayer = true;
+    }
+    G.over = null;
+    G.selected = -1; G.targets = []; G.hint = null;
+    resetReview(G.uci.length);
+    for (const j of [...G.popped]) if (j >= G.uci.length) G.popped.delete(j);
+    const a = G.analysis[G.uci.length];
+    if (a && !a.failed) G.evalCp = sideAt(G.uci.length) === WHITE ? a.score : -a.score;
+    const prev = G.pos.stack[G.pos.stack.length - 1];
+    G.lastMove = prev ? { from: C.moveFrom(prev.m), to: C.moveTo(prev.m) } : null;
+    $('modal').hidden = true;
+    render();
+    maybeBotMove();
+    requestReview();
+  }
+
+  let resignArmed = 0;
+  function resign() {
+    if (!G.started || G.over) return;
+    if (Date.now() - resignArmed > 3000) {
+      resignArmed = Date.now();
+      $('resignBtn').textContent = 'Sure?';
+      setTimeout(() => { $('resignBtn').textContent = '⚑ Resign'; }, 3000);
+      return;
+    }
+    $('resignBtn').textContent = '⚑ Resign';
+    cancelEngine();
+    G.over = { over: true, winner: botColor(), result: botColor() === WHITE ? '1-0' : '0-1', reason: 'resignation' };
+    sound('end');
+    render();
+    showGameOver();
+  }
+
+  // ---------------- Both sides: stepping through the line ----------------
+  function goTo(ply) {
+    if (!both() || !G.started) return;
+    ply = Math.max(0, Math.min(ply, lineUci().length));
+    if (ply === G.uci.length) return;
+    hidePromo();
+    if (ply === G.uci.length + 1) { // one step forward: play it like a move, with animation and sound
+      applyMove(G.pos.moveFromUci(G.future[0].uci));
+      return;
+    }
+    while (G.uci.length > ply) {
+      G.pos.undoMove();
+      G.future.unshift({ uci: G.uci.pop(), san: G.san.pop() });
+    }
+    while (G.uci.length < ply) {
+      const f = G.future.shift();
+      G.pos.makeMove(G.pos.moveFromUci(f.uci));
+      G.uci.push(f.uci); G.san.push(f.san);
+    }
+    const st = G.pos.status();
+    G.over = st.over ? st : null;
+    G.selected = -1; G.targets = []; G.hint = null;
+    const prev = G.pos.stack[G.pos.stack.length - 1];
+    G.lastMove = prev ? { from: C.moveFrom(prev.m), to: C.moveTo(prev.m) } : null;
+    const a = G.analysis[G.uci.length];
+    G.evalCp = a && !a.failed ? (sideAt(G.uci.length) === WHITE ? a.score : -a.score) : 0;
+    $('modal').hidden = true;
+    render();
+    requestReview();
+  }
+
+  // ---------------- PGN import ----------------
+  const PIECE_LETTERS = ' PNBRQK'; // index = piece type
+  function matchSan(pos, tok) {
+    const s = tok.replace(/e\.p\.$/, '').replace(/[+#!?]+/g, '');
+    const legal = pos.legalMoves();
+    if (/^[O0]-[O0](-[O0])?$/i.test(s)) {
+      const long = s.length > 3;
+      return legal.find(m => (C.moveFlags(m) & C.F_CASTLE) && (C.moveTo(m) & 7) === (long ? 2 : 6)) || null;
+    }
+    const r = s.match(/^([KQRBN])?([a-h])?([1-8])?[x:-]?([a-h][1-8])(?:=?([QRBNqrbn]))?$/);
+    if (!r) return null;
+    const type = r[1] ? PIECE_LETTERS.indexOf(r[1]) : PAWN;
+    const promo = (r[5] || '').toLowerCase();
+    const cands = legal.filter(m => {
+      const u = C.toUci(m);
+      if (u.slice(2, 4) !== r[4] || C.typeOf(pos.board[C.moveFrom(m)]) !== type) return false;
+      if ((r[2] && u[0] !== r[2]) || (r[3] && u[1] !== r[3])) return false;
+      return (u[4] || '') === promo || (!promo && u[4] === 'q'); // no piece named: a queen
+    });
+    return cands.length === 1 ? cands[0] : null;
+  }
+
+  function parsePgn(text) {
+    const headers = {};
+    const tagRe = /\[\s*(\w+)\s+"((?:[^"\\]|\\.)*)"\s*\]/g;
+    let body = text.replace(tagRe, (_, k, v) => { headers[k] = v.replace(/\\(.)/g, '$1'); return ' '; });
+    body = body.replace(/\{[^}]*\}/g, ' ').replace(/;[^\n]*/g, ' ');
+    for (let prev = ''; prev !== body;) { prev = body; body = body.replace(/\([^()]*\)/g, ' '); } // side lines
+    body = body.replace(/\$\d+/g, ' ');
+    const fen = headers.FEN || C.START_FEN;
+    let pos;
+    try { pos = new C.Position(fen); } catch { return { error: 'The FEN in this PGN is not a valid position.' }; }
+    const moves = [];
+    for (let tok of body.split(/\s+/)) {
+      tok = tok.replace(/^\d+\.+/, '');
+      if (!tok || /^(1-0|0-1|1\/2-1\/2|½-½|\*)$/.test(tok)) continue;
+      const m = matchSan(pos, tok);
+      if (!m) {
+        const num = Math.floor(moves.length / 2) + 1;
+        return { error: `Couldn't read the move "${tok}" (around move ${num}). Check that the whole PGN was pasted.` };
+      }
+      moves.push({ uci: C.toUci(m), san: pos.san(m, pos.legalMoves()) });
+      pos.makeMove(m);
+    }
+    if (!moves.length) return { error: 'No moves found. Paste the whole PGN, including the move list.' };
+    return { headers, fen, moves };
+  }
+
+  function loadPgn() {
+    const text = $('pgnInput').value;
+    const err = msg => { $('pgnErr').textContent = msg; $('pgnErr').hidden = !msg; };
+    if (!text.trim()) return err('Paste a PGN first.');
+    const res = parsePgn(text);
+    if (res.error) return err(res.error);
+    err('');
+    newGame(); // a clean both-sides board
+    cancelEngine();
+    G.gameId++;
+    resetReview(0);
+    G.analysis = []; G.marks = []; G.popped = new Set();
+    const h = res.headers;
+    const clean = v => (v && v !== '?' ? v : '');
+    const result = clean(h.Result) && h.Result !== '*' ? h.Result : '';
+    G.pgn = {
+      names: { [WHITE]: clean(h.White) || 'White', [BLACK]: clean(h.Black) || 'Black' },
+      elos: { [WHITE]: clean(h.WhiteElo), [BLACK]: clean(h.BlackElo) },
+      result, plies: res.moves.length,
+      end: clean(h.Termination) || (result ? `result ${result}` : ''),
+      event: [clean(h.Event), clean(h.Date) && h.Date.replace(/\./g, '-')].filter(Boolean).join(' · '),
+    };
+    G.startFen = res.fen;
+    G.pos = new C.Position(res.fen);
+    G.future = res.moves;
+    // chess.com links name the account that copied the game: show the board from that side.
+    const who = (/[?&]username=([^&\s"]+)/i.exec(h.Link || '') || [])[1];
+    G.playerColor = who && who.toLowerCase() === (h.Black || '').toLowerCase() ? BLACK : WHITE;
+    G.lastMove = null; G.evalCp = 0;
+    render();
+    requestReview();
+    showReview();
+  }
+
+  function showReview() {
+    if (!lineUci().length) return;
+    G.modalCloses = true;
+    $('modalIcon').textContent = '📊';
+    $('modalTitle').textContent = 'Game review';
+    const p = G.pgn;
+    $('modalText').textContent = p
+      ? [`${p.names[WHITE]} vs ${p.names[BLACK]}`, p.result, p.end && p.end !== `result ${p.result}` ? p.end : '', p.event]
+        .filter(Boolean).join(' · ')
+      : `${lineUci().length} moves`;
+    $('modalAgain').textContent = 'Step through moves';
+    $('modal').hidden = false;
+    renderStats();
+  }
+
+  function hint() {
+    if (!playerTurn()) return;
+    setStatus('Finding a good move…');
+    $('hintBtn').disabled = true;
+    const ply = G.uci.length;
+    askEngine(HINT_OPTS, r => {
+      if (!r || G.uci.length !== ply || G.over) { updateStatus(); updateButtons(); return; }
+      G.hint = { from: C.sqFromName(r.uci.slice(0, 2)), to: C.sqFromName(r.uci.slice(2, 4)) };
+      renderSquares();
+      setStatus(`Hint: try ${G.pos.san(G.pos.moveFromUci(r.uci))}`, 'good');
+      updateButtons();
+    });
+  }
+
+  // ---------------- Selection, drag & drop, promotion ----------------
+  function select(sq) {
+    G.selected = sq;
+    G.legal = G.pos.legalMoves();
+    G.targets = [...new Set(G.legal.filter(m => C.moveFrom(m) === sq).map(C.moveTo))];
+    renderSquares();
+  }
+  function deselect() {
+    if (G.selected < 0) return;
+    G.selected = -1; G.targets = [];
+    renderSquares();
+  }
+
+  function tryMove(from, to, animate = true) {
+    const cands = G.pos.legalMoves().filter(m => C.moveFrom(m) === from && C.moveTo(m) === to);
+    if (!cands.length) return false;
+    if (cands.length > 1) { showPromo(cands, to); return true; }
+    applyMove(cands[0], animate);
+    return true;
+  }
+
+  function showPromo(cands, to) {
+    const box = $('promo');
+    box.innerHTML = '';
+    const mover = G.pos.side; // the promotion is chosen before the move is made
+    const cls = mover === WHITE ? 'w' : 'b';
+    for (const t of [5, 4, 3, 2]) {
+      const m = cands.find(c => C.movePromo(c) === t);
+      const btn = document.createElement('button');
+      btn.className = cls;
+      btn.innerHTML = pieceSvg(t, mover);
+      btn.setAttribute('aria-label', PIECE_NAME[t]);
+      btn.title = ['', '', 'Knight', 'Bishop', 'Rook', 'Queen'][t];
+      btn.onclick = e => { e.stopPropagation(); hidePromo(); applyMove(m); };
+      box.appendChild(btn);
+    }
+    G.pendingPromo = to;
+    box.hidden = false;
+    renderPieces();
+  }
+  function hidePromo() {
+    $('promo').hidden = true;
+    if (G.pendingPromo != null) { G.pendingPromo = null; G.selected = -1; G.targets = []; }
+  }
+
+  let drag = null;
+  const board = $('board');
+
+  board.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || !$('promo').hidden) return;
+    if (!playerTurn()) return;
+    const sq = sqFromPoint(e.clientX, e.clientY);
+    if (sq < 0) return;
+    if (G.selected >= 0 && G.targets.includes(sq)) { tryMove(G.selected, sq); return; }
+    const p = G.pos.board[sq];
+    if (p && C.colorOf(p) === (both() ? G.pos.side : G.playerColor)) {
+      const wasSelected = G.selected === sq;
+      select(sq);
+      const el = pieceEls.get(sq);
+      if (el) {
+        drag = { sq, el, wasSelected, moved: false, x0: e.clientX, y0: e.clientY, hover: -1 };
+        board.setPointerCapture(e.pointerId);
+      }
+      e.preventDefault();
+    } else deselect();
+  });
+
+  board.addEventListener('pointermove', e => {
+    if (!drag) return;
+    if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4) return;
+    drag.moved = true;
+    const r = board.getBoundingClientRect(), size = r.width / 8;
+    drag.el.classList.add('dragging');
+    drag.el.style.left = (e.clientX - r.left - size / 2) + 'px';
+    drag.el.style.top = (e.clientY - r.top - size / 2) + 'px';
+    const sq = sqFromPoint(e.clientX, e.clientY);
+    if (sq !== drag.hover) {
+      document.querySelectorAll('.sq.hover').forEach(el => el.classList.remove('hover'));
+      if (sq >= 0 && G.targets.includes(sq)) document.querySelector(`.sq[data-sq="${sq}"]`).classList.add('hover');
+      drag.hover = sq;
+    }
+  });
+
+  function endDrag(e, cancelled) {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    try { board.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+    document.querySelectorAll('.sq.hover').forEach(el => el.classList.remove('hover'));
+    const sq = cancelled ? -1 : sqFromPoint(e.clientX, e.clientY);
+    if (d.moved && sq >= 0 && sq !== d.sq && G.targets.includes(sq)) {
+      d.el.classList.remove('dragging');
+      d.el.style.transition = 'none';
+      placeEl(d.el, sq);
+      if (tryMove(d.sq, sq, false)) return;
+    }
+    d.el.classList.remove('dragging');
+    placeEl(d.el, d.sq);
+    if (!d.moved && d.wasSelected) deselect(); // second click on the same piece toggles it off
+  }
+  board.addEventListener('pointerup', e => endDrag(e, false));
+  board.addEventListener('pointercancel', e => endDrag(e, true));
+  board.addEventListener('contextmenu', e => e.preventDefault());
+
+  // ---------------- Controls ----------------
+  function renderBotList() {
+    const box = $('bots');
+    box.innerHTML = '';
+    BOTS.forEach((b, i) => {
+      const btn = document.createElement('button');
+      btn.className = 'bot' + (b.super ? ' super' : '') + (i === G.botIdx ? ' active' : '');
+      const desc = b.custom ? `Pick its rating · ${eloTier(b.elo)}` : b.desc;
+      btn.title = `${b.custom ? 'Custom bot' : b.name}: rated ${b.elo} (${eloTier(b.elo)}). ${b.desc}`;
+      btn.innerHTML = `${avatarHtml(b)}
+        <div class="meta"><div class="name">${b.custom ? 'Custom bot' : b.name}<span class="rating">${b.elo}</span></div><div class="desc">${desc}</div></div>
+        <div class="lvl">${[1, 2, 3, 4, 5].map(n => `<i class="${n <= b.level ? 'on' : ''}"></i>`).join('')}</div>`;
+      btn.onclick = () => {
+        G.botIdx = i;
+        store.set('botName', b.custom ? 'Custom' : b.name);
+        renderBotList();
+        renderBars();
+      };
+      box.appendChild(btn);
+    });
+    renderSetup();
+    $('eloRange').value = CUSTOM.elo;
+    $('eloVal').textContent = CUSTOM.elo;
+    $('eloTier').textContent = eloTier(CUSTOM.elo);
+  }
+
+  setCustomElo(G.customElo);
+  $('eloRange').min = ELO_MIN; $('eloRange').max = ELO_MAX;
+  $('eloRange').addEventListener('input', e => {
+    setCustomElo(+e.target.value);
+    $('eloVal').textContent = CUSTOM.elo;
+    $('eloTier').textContent = eloTier(CUSTOM.elo);
+  });
+  $('eloRange').addEventListener('change', () => {
+    store.set('elo', CUSTOM.elo);
+    renderBotList();
+    renderBars();
+    if (G.started && !G.over && G.uci.length && BOTS[G.botIdx].custom) {
+      setStatus(`Custom bot is now rated ${CUSTOM.elo}. It applies from its next move.`);
+    }
+  });
+
+  // Setup screen: "You vs bot" shows the bot list and colour choice; "Bot vs bot" shows two bot pickers.
+  function renderSetup() {
+    const watch = G.mode === 'watch', practice = both();
+    document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('active', b.dataset.mode === G.mode));
+    document.querySelectorAll('#speedSeg button').forEach(b => b.classList.toggle('active', b.dataset.speed === G.speed));
+    $('setupTitle').textContent = watch ? 'Choose the bots' : practice ? 'Play both sides' : 'Choose your opponent';
+    $('bots').hidden = watch || practice;
+    $('watchBox').hidden = !watch;
+    $('bothNote').hidden = !practice;
+    $('pgnBox').hidden = !practice;
+    $('playAsBox').hidden = watch || practice;
+    $('newGameBtn').textContent = watch ? 'Start match' : practice ? 'Start board' : 'New game';
+    const opts = BOTS.map((b, i) => `<option value="${b.custom ? 'Custom' : b.name}">${b.custom ? 'Custom bot' : b.name} · ${b.elo}</option>`).join('');
+    for (const [id, key] of [['whiteBotSel', 'w'], ['blackBotSel', 'b']]) {
+      $(id).innerHTML = opts;
+      $(id).value = BOTS[botByName(G.watchPick[key])].custom ? 'Custom' : BOTS[botByName(G.watchPick[key])].name;
+    }
+    const usesCustom = watch ? [G.watchPick.w, G.watchPick.b].includes('Custom') : !practice && BOTS[G.botIdx].custom;
+    $('eloBox').hidden = !usesCustom;
+  }
+  function setWatchPick(key, name) {
+    G.watchPick = Object.assign({}, G.watchPick, { [key]: name });
+    store.set('watchPick', G.watchPick);
+    renderSetup();
+    if (!G.started) render();
+  }
+  $('whiteBotSel').addEventListener('change', e => setWatchPick('w', e.target.value));
+  $('blackBotSel').addEventListener('change', e => setWatchPick('b', e.target.value));
+  $('swapBtn').onclick = () => {
+    G.watchPick = { w: G.watchPick.b, b: G.watchPick.w };
+    store.set('watchPick', G.watchPick);
+    renderSetup();
+    if (!G.started) render();
+  };
+  document.querySelectorAll('#modeSeg button').forEach(b => {
+    b.onclick = () => {
+      if (G.started && !G.over) return;
+      G.mode = b.dataset.mode;
+      store.set('mode', G.mode);
+      if (G.started) goToMenu(); // leave a finished game's board behind
+      if (G.mode !== 'play') G.playerColor = WHITE;
+      else if (G.colorChoice !== 'r') G.playerColor = G.colorChoice === 'w' ? WHITE : BLACK;
+      renderSetup();
+      render();
+    };
+  });
+  document.querySelectorAll('#speedSeg button').forEach(b => {
+    b.onclick = () => { G.speed = b.dataset.speed; store.set('speed', G.speed); renderSetup(); };
+  });
+  $('pauseBtn').onclick = () => {
+    if (!G.watch || G.over) return;
+    G.paused = !G.paused;
+    updateStatus(); updateButtons();
+  };
+  $('stopBtn').onclick = goToMenu;
+
+  function renderColorSeg() {
+    document.querySelectorAll('#colorSeg button').forEach(b => b.classList.toggle('active', b.dataset.color === G.colorChoice));
+  }
+  document.querySelectorAll('#colorSeg button').forEach(b => {
+    b.onclick = () => {
+      G.colorChoice = b.dataset.color;
+      store.set('color', G.colorChoice);
+      renderColorSeg();
+      if (!G.started && G.colorChoice !== 'r') { G.playerColor = G.colorChoice === 'w' ? WHITE : BLACK; render(); }
+    };
+  });
+
+  function renderSoundBtn() { $('soundBtn').textContent = G.soundOn ? '🔊 Sound' : '🔇 Muted'; }
+  function applyMarkersSetting() {
+    $('marksToggle').checked = G.markersOn;
+    document.body.classList.toggle('no-marks', !G.markersOn);
+    $('customMarksToggle').checked = G.customMarks;
+    $('customMarksToggle').disabled = !G.markersOn;
+  }
+  $('marksToggle').addEventListener('change', e => {
+    G.markersOn = e.target.checked;
+    store.set('markers', G.markersOn);
+    applyMarkersSetting();
+    renderReview();
+  });
+  $('customMarksToggle').addEventListener('change', e => {
+    G.customMarks = e.target.checked;
+    store.set('customMarks', G.customMarks);
+    applyMarkersSetting();
+    renderReview();
+  });
+  applyMarkersSetting();
+
+  $('soundBtn').onclick = () => { G.soundOn = !G.soundOn; store.set('sound', G.soundOn); renderSoundBtn(); };
+
+  function toggleFullscreen() {
+    try {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else document.documentElement.requestFullscreen();
+    } catch { /* not allowed here */ }
+  }
+  $('fsBtn').onclick = toggleFullscreen;
+  document.addEventListener('fullscreenchange', () => {
+    $('fsBtn').textContent = document.fullscreenElement ? '⤡ Exit fullscreen' : '⛶ Fullscreen';
+  });
+
+  $('newGameBtn').onclick = newGame;
+  $('undoBtn').onclick = undo;
+  $('hintBtn').onclick = hint;
+  $('resignBtn').onclick = resign;
+  $('flipBtn').onclick = () => { G.userFlip = !G.userFlip; render(); };
+  // End-of-game buttons: Rematch = same bot and colour setting again; Menu = back to the picker.
+  $('modalAgain').onclick = () => { if (G.modalCloses) $('modal').hidden = true; else newGame(); };
+  $('navFirst').onclick = () => goTo(0);
+  $('navPrev').onclick = () => goTo(G.uci.length - 1);
+  $('navNext').onclick = () => goTo(G.uci.length + 1);
+  $('navLast').onclick = () => goTo(lineUci().length);
+  $('reviewBtn').onclick = showReview;
+  $('pgnLoadBtn').onclick = loadPgn;
+  $('moves').addEventListener('click', e => {
+    const mv = e.target.closest('.mv[data-ply]');
+    if (mv) goTo(+mv.dataset.ply);
+  });
+  $('modalMenu').onclick = goToMenu;
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { $('modal').hidden = true; deselect(); }
+    const typing = /^(TEXTAREA|INPUT|SELECT)$/.test((e.target && e.target.tagName) || '');
+    if (both() && G.started && !typing && $('modal').hidden) {
+      const step = { ArrowLeft: G.uci.length - 1, ArrowRight: G.uci.length + 1, Home: 0, End: lineUci().length }[e.key];
+      if (step != null) { e.preventDefault(); goTo(step); }
+    }
+    if (e.key === 'F11') { e.preventDefault(); toggleFullscreen(); }
+  });
+
+  // Debug/testing handle.
+  window.cosmicChess = { G, C, applyUci: u => { const m = G.pos.moveFromUci(u); if (m) applyMove(m); return !!m; } };
+
+  renderBotList();
+  renderColorSeg();
+  renderSoundBtn();
+  // Open on the setup screen; the game starts when New game is pressed.
+  if (G.mode !== 'play') G.playerColor = WHITE;
+  else if (G.colorChoice === 'b') G.playerColor = BLACK;
+  render();
+})();

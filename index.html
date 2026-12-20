@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cosmic Chess</title>
+  <meta name="claude:search" content="A chess game in the browser where you play against computer bots of five difficulty levels, from a beginner that blunders to a strong engine that searches deep. Drag or click pieces on a purple space-themed board that scales to fill the screen; every move gets a review marker such as brilliant, great, best, inaccuracy, mistake or blunder, with accuracy at the end. Supports castling, en passant, promotion, draws, undo, hints, board flip and fullscreen.">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="stars" aria-hidden="true"></div>
+  <header class="topbar">
+    <h1><span class="logo">♞</span> Cosmic Chess</h1>
+    <div class="top-actions">
+      <label class="switch" title="Show a rating on every move: brilliant, best, mistake, blunder…">
+        <input type="checkbox" id="marksToggle" role="switch">
+        <span class="track"><span class="thumb"></span></span>
+        <span>Move markers</span>
+      </label>
+      <label class="switch" id="customMarksSwitch" title="Adds two extra ratings: Spectacular (even better than brilliant) and Catastrophe (even worse than a blunder)">
+        <input type="checkbox" id="customMarksToggle" role="switch">
+        <span class="track"><span class="thumb"></span></span>
+        <span>Custom move markers</span>
+      </label>
+      <button id="fsBtn" class="ghost small" title="Toggle fullscreen (F11)">⛶ Fullscreen</button>
+      <button id="soundBtn" class="ghost small" title="Toggle sound">🔊 Sound</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="board-col">
+      <div class="player-bar" id="topBar">
+        <div class="avatar" id="topAvatar"></div>
+        <div class="pinfo">
+          <div class="pname" id="topName"></div>
+          <div class="captured" id="topCaptured"></div>
+        </div>
+        <div class="thinking" id="thinking"><span></span><span></span><span></span></div>
+      </div>
+
+      <div class="board-wrap">
+        <div class="eval-bar" title="Engine evaluation"><div class="eval-fill" id="evalFill"></div><div class="eval-num" id="evalNum">0.0</div></div>
+        <div class="board" id="board">
+          <div class="squares" id="squares"></div>
+          <div class="pieces" id="pieces"></div>
+          <div class="promo" id="promo" hidden></div>
+        </div>
+      </div>
+
+      <div class="player-bar" id="bottomBar">
+        <div class="avatar you" id="bottomAvatar">You</div>
+        <div class="pinfo">
+          <div class="pname" id="bottomName">You</div>
+          <div class="captured" id="bottomCaptured"></div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel">
+      <div class="card" id="setupCard">
+        <div class="seg mode-seg" id="modeSeg">
+          <button data-mode="play">🧑 You vs bot</button>
+          <button data-mode="watch">🤖 Bot vs bot</button>
+          <button data-mode="both">♟ Both sides</button>
+        </div>
+        <h2 id="setupTitle">Choose your opponent</h2>
+        <p class="both-note" id="bothNote" hidden>Move for White and Black yourself to try out gambits and lines. The marks and eval bar still rate every move. Use ◀ ▶ to step through moves.</p>
+        <div class="pgn-box" id="pgnBox" hidden>
+          <h3>Review a game</h3>
+          <textarea id="pgnInput" rows="5" spellcheck="false" placeholder="Paste a game's PGN here, for example one copied from chess.com"></textarea>
+          <div class="pgn-err" id="pgnErr" hidden></div>
+          <button id="pgnLoadBtn" type="button">📋 Load and review game</button>
+        </div>
+        <div class="bots" id="bots"></div>
+        <div class="watch" id="watchBox" hidden>
+          <label class="pick"><span class="side">♔ White</span><select id="whiteBotSel" aria-label="White bot"></select></label>
+          <label class="pick"><span class="side">♚ Black</span><select id="blackBotSel" aria-label="Black bot"></select></label>
+          <button id="swapBtn" class="ghost small" type="button">⇄ Swap sides</button>
+          <h3>Speed</h3>
+          <div class="seg" id="speedSeg">
+            <button data-speed="slow">🐢 Slow</button>
+            <button data-speed="normal">Normal</button>
+            <button data-speed="fast">⚡ Fast</button>
+          </div>
+        </div>
+        <div class="elo" id="eloBox" hidden>
+          <div class="elo-head"><span>Bot rating</span><span><b id="eloVal">1200</b> · <span id="eloTier"></span></span></div>
+          <input type="range" id="eloRange" step="50" aria-label="Custom bot rating">
+          <div class="elo-scale"><span>100</span><span>1200</span><span>2400</span></div>
+          <div class="elo-note">Ratings are rough estimates, not measured against rated players.</div>
+        </div>
+        <div id="playAsBox">
+          <h3>Play as</h3>
+          <div class="seg" id="colorSeg">
+            <button data-color="w" class="active">♔ White</button>
+            <button data-color="r">🎲 Random</button>
+            <button data-color="b">♚ Black</button>
+          </div>
+        </div>
+        <button id="newGameBtn" class="primary">New game</button>
+      </div>
+
+      <div class="card grow">
+        <div class="status" id="status">Pick a bot and press New game.</div>
+        <div class="coach" id="coach"></div>
+        <div class="actions">
+          <button id="undoBtn" title="Take back your last move">↶ Undo</button>
+          <button id="hintBtn" title="Show a suggested move">💡 Hint</button>
+          <button id="flipBtn" title="Flip the board">⇅ Flip</button>
+          <button id="resignBtn" title="Resign this game">⚑ Resign</button>
+          <button id="pauseBtn" title="Pause or resume the match" hidden>⏸ Pause</button>
+          <button id="stopBtn" title="Stop the match and go back to the menu" hidden>■ Stop</button>
+        </div>
+        <div class="nav" id="navRow" hidden>
+          <button id="navFirst" title="Go to the start (Home)" aria-label="Go to the start">⏮</button>
+          <button id="navPrev" title="Back one move (←)" aria-label="Back one move">◀</button>
+          <button id="navNext" title="Forward one move (→)" aria-label="Forward one move">▶</button>
+          <button id="navLast" title="Go to the end (End)" aria-label="Go to the end">⏭</button>
+          <button id="reviewBtn" class="wide" title="Accuracy and move ratings for both players">📊 Review</button>
+        </div>
+        <ol class="moves" id="moves"></ol>
+      </div>
+    </aside>
+  </main>
+
+  <div class="modal" id="modal" hidden>
+    <div class="modal-card">
+      <div class="modal-icon" id="modalIcon"></div>
+      <h2 id="modalTitle"></h2>
+      <p id="modalText"></p>
+      <div id="modalStats"></div>
+      <div class="modal-actions">
+        <button id="modalMenu">Menu</button>
+        <button id="modalAgain" class="primary">Rematch</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

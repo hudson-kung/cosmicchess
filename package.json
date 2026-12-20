@@ -1,0 +1,47 @@
+{
+  "name": "cosmic-chess",
+  "version": "1.12.0",
+  "description": "Play chess against five computer bots, from beginner to expert.",
+  "author": "Cosmic Chess",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis portable"
+  },
+  "build": {
+    "appId": "com.cosmicchess.app",
+    "productName": "Cosmic Chess",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "index.html",
+      "styles.css",
+      "engine.js",
+      "app.js",
+      "avatars/**",
+      "build/icon.png"
+    ],
+    "win": {
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Cosmic Chess",
+      "artifactName": "CosmicChess-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "CosmicChess-Portable-${version}.${ext}"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  }
+}
