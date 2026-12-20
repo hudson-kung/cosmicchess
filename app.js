@@ -707,13 +707,14 @@
     $('stopBtn').hidden = !w && !practice;
     $('stopBtn').title = practice ? 'Clear the board and go back to the menu' : 'Stop the match and go back to the menu';
     document.querySelector('.actions').classList.toggle('watching', w || practice);
+    $('nextBtn').hidden = !(G.over && G.awaitNext);
     $('pauseBtn').textContent = G.paused ? '▶ Resume' : '⏸ Pause';
     $('pauseBtn').disabled = !w || !!G.over;
   }
 
   function render(anim) {
     // While a game is being played the opponent/colour picker is hidden: the only way out is Resign.
-    const inGame = G.started && !G.over;
+    const inGame = G.started && (!G.over || G.awaitNext);
     $('setupCard').hidden = inGame;
     document.body.classList.toggle('in-game', inGame);
     renderSquares();
@@ -801,11 +802,11 @@
     if (known && !known.failed) G.evalCp = sideAt(G.uci.length) === WHITE ? known.score : -known.score;
     const st = G.pos.status();
     G.over = st.over ? st : null;
+    G.awaitNext = !!G.over; // the final position stays up until Next is pressed
     sound(st.over ? 'end' : st.check ? 'check' : flags & C.F_CAP ? 'cap' : 'move');
     render(animate ? anim : null);
     requestReview();
-    if (G.over) setTimeout(showGameOver, 600);
-    else maybeBotMove();
+    if (!G.over) maybeBotMove();
   }
 
   function maybeBotMove() {
@@ -904,6 +905,7 @@
     $('resignBtn').textContent = '⚑ Resign';
     cancelEngine();
     G.over = { over: true, winner: botColor(), result: botColor() === WHITE ? '1-0' : '0-1', reason: 'resignation' };
+    G.awaitNext = false;
     sound('end');
     render();
     showGameOver();
@@ -930,6 +932,7 @@
     }
     const st = G.pos.status();
     G.over = st.over ? st : null;
+    G.awaitNext = !!G.over; // the final position stays up until Next is pressed
     G.selected = -1; G.targets = []; G.hint = null;
     const prev = G.pos.stack[G.pos.stack.length - 1];
     G.lastMove = prev ? { from: C.moveFrom(prev.m), to: C.moveTo(prev.m) } : null;
@@ -1300,6 +1303,7 @@
   });
 
   $('newGameBtn').onclick = newGame;
+  $('nextBtn').onclick = () => { G.awaitNext = false; render(); showGameOver(); };
   $('undoBtn').onclick = undo;
   $('hintBtn').onclick = hint;
   $('resignBtn').onclick = resign;

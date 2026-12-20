@@ -263,6 +263,8 @@ button.small { padding: 6px 10px; font-size: 13px; }
 
 .status { font-weight: 650; min-height: 24px; margin-bottom: 12px; }
 .status.alert { color: #ff8f8f; }
+.next-btn { width: 100%; margin: 4px 0 12px; }
+.next-btn[hidden] { display: none; }
 .status.good { color: var(--accent-2); }
 
 .actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
