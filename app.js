@@ -6,8 +6,8 @@
   const $ = id => document.getElementById(id);
 
   // Ratings are on the same scale as the Custom bot: each fixed bot uses the same settings
-  // as Custom at that rating. Quasar and Cosmo think longer than Custom's top setting;
-  // Cosmo's 4000 is a chosen label, not a measured rating.
+  // as Custom at that rating. Quasar and CosmoBot think longer than Custom's top setting;
+  // CosmoBot's 4000 is a chosen label, not a measured rating.
   const BOTS = [
     // Anti-bot: always plays the move its search rates worst for itself.
     { name: 'Aura Loss Alfred', initials: 'AL', color: '#5b5f7a', level: 0, elo: 1,
@@ -25,7 +25,7 @@
       opts: { timeMs: 2500, useBook: true } },
     // Super bot: no random moves, no opening book, no deliberate errors. It always plays the move
     // its own search rates best, with far more thinking time than the others.
-    { name: 'Cosmo', initials: 'Cm', color: '#c98a00', img: 'avatars/cosmo.webp', level: 5, elo: 4000, super: true,
+    { name: 'CosmoBot', initials: 'CB', color: '#c98a00', img: 'avatars/cosmo.webp', level: 5, elo: 4000, super: true,
       desc: 'Always plays its best move. Thinks up to 7 seconds.',
       opts: { timeMs: 7000 } },
   ];
@@ -147,7 +147,7 @@
       // The choice is remembered by name; older versions stored a list position instead.
       const old = ['Pip', 'Comet', 'Orbit', 'Nebula', 'Quasar', 'Custom'][store.get('bot', 2)];
       let name = store.get('botName', old || 'Orbit');
-      if (name === 'Zenith') name = 'Cosmo'; // renamed
+      if (['Zenith', 'Cosmo', 'Cosmobot'].includes(name)) name = 'CosmoBot'; // renamed
       if (name === 'Blackhole') name = 'Aura Loss Alfred'; // renamed
       const i = BOTS.findIndex(b => (b.custom ? 'Custom' : b.name) === name);
       return i >= 0 ? i : BOTS.findIndex(b => b.name === 'Orbit');
@@ -166,7 +166,10 @@
     mode: store.get('mode', 'play'),
     watchPick: (() => {
       const pick = store.get('watchPick', { w: 'Aura Loss Alfred', b: 'Pip' });
-      for (const k of ['w', 'b']) if (pick[k] === 'Blackhole') pick[k] = 'Aura Loss Alfred'; // renamed
+      for (const k of ['w', 'b']) {
+        if (pick[k] === 'Blackhole') pick[k] = 'Aura Loss Alfred'; // renamed
+        if (['Cosmo', 'Cosmobot'].includes(pick[k])) pick[k] = 'CosmoBot'; // renamed
+      }
       return pick;
     })(),
     speed: store.get('speed', 'normal'),
