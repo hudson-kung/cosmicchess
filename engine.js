@@ -91,11 +91,25 @@ function CosmicChessModule() {
       this.ep = parts[3] && parts[3] !== '-' ? sqFromName(parts[3]) : -1;
       this.halfmove = parseInt(parts[4] || '0', 10) || 0;
       this.fullmove = parseInt(parts[5] || '1', 10) || 1;
-      this.kingSq = [-1, -1];
-      for (let i = 0; i < 64; i++) if (typeOf(b[i]) === KING) this.kingSq[colorOf(b[i])] = i;
-      if (this.kingSq[0] < 0 || this.kingSq[1] < 0) throw new Error('FEN needs both kings');
+      // kingSq is the king that check and checkmate apply to. Custom boards may give a side no king or
+      // several: then it is -1 and that side can't be in check. Spare kings are captured like any other
+      // piece until one is left, and a side without a king loses when all its pieces are captured.
+      this.kingSq = [this.findKing(WHITE), this.findKing(BLACK)];
       this.stack = [];
       this.computeHash();
+    }
+
+    // The square of `side`'s king if it has exactly one, else -1.
+    findKing(side) {
+      const k = mkPiece(side, KING);
+      let at = -1;
+      for (let i = 0; i < 64; i++) if (this.board[i] === k) { if (at >= 0) return -1; at = i; }
+      return at;
+    }
+
+    hasPieces(side) {
+      for (let i = 0; i < 64; i++) if (this.board[i] && colorOf(this.board[i]) === side) return true;
+      return false;
     }
 
     computeHash() {
@@ -133,6 +147,7 @@ function CosmicChessModule() {
     }
 
     isAttacked(sq, by) {
+      if (sq < 0) return false; // a side without a single king is never in check
       const b = this.board, r = sq >> 3, c = sq & 7;
       const pr = by === WHITE ? r + 1 : r - 1;
       if (pr >= 0 && pr < 8) {
@@ -199,7 +214,7 @@ function CosmicChessModule() {
       const piece = b[from];
       let capSq = to, captured = b[to];
       if (flags & F_EP) { capSq = to + (us === WHITE ? 8 : -8); captured = b[capSq]; }
-      this.stack.push({ m, captured, castling: this.castling, ep: this.ep, halfmove: this.halfmove, hlo: this.hlo, hhi: this.hhi });
+      this.stack.push({ m, captured, castling: this.castling, ep: this.ep, halfmove: this.halfmove, hlo: this.hlo, hhi: this.hhi, k0: this.kingSq[0], k1: this.kingSq[1] });
       let lo = this.hlo, hi = this.hhi;
       lo ^= ZC_LO[this.castling]; hi ^= ZC_HI[this.castling];
       if (this.ep >= 0) { lo ^= ZE_LO[this.ep & 7]; hi ^= ZE_HI[this.ep & 7]; }
@@ -207,7 +222,8 @@ function CosmicChessModule() {
       b[from] = 0; lo ^= ZP_LO[piece * 64 + from]; hi ^= ZP_HI[piece * 64 + from];
       const placed = promo ? mkPiece(us, promo) : piece;
       b[to] = placed; lo ^= ZP_LO[placed * 64 + to]; hi ^= ZP_HI[placed * 64 + to];
-      if (typeOf(piece) === KING) this.kingSq[us] = to;
+      if (this.kingSq[us] === from) this.kingSq[us] = to;
+      if (typeOf(captured) === KING) this.kingSq[them] = this.findKing(them); // a spare king was taken
       if (flags & F_CASTLE) {
         let rf, rt;
         if ((to & 7) === 6) { rf = to + 1; rt = to - 1; } else { rf = to - 2; rt = to + 1; }
@@ -241,7 +257,7 @@ function CosmicChessModule() {
       b[from] = orig;
       if (flags & F_EP) { b[to] = 0; b[to + (us === WHITE ? 8 : -8)] = u.captured; }
       else b[to] = u.captured;
-      if (typeOf(orig) === KING) this.kingSq[us] = from;
+      this.kingSq[0] = u.k0; this.kingSq[1] = u.k1;
       if (flags & F_CASTLE) {
         let rf, rt;
         if ((to & 7) === 6) { rf = to + 1; rt = to - 1; } else { rf = to - 2; rt = to + 1; }
@@ -283,6 +299,7 @@ function CosmicChessModule() {
           const r = sq >> 3, c = sq & 7;
           const promoRow = us === WHITE ? 1 : 6, startRow = us === WHITE ? 6 : 1;
           const to = sq + dir;
+          if (to < 0 || to > 63) continue; // placed on its last row in the editor: it can't move
           if (!b[to]) {
             if (r === promoRow) addPromos(sq, to, 0, capturesOnly);
             else if (!capturesOnly) {
@@ -369,6 +386,7 @@ function CosmicChessModule() {
     }
 
     insufficientMaterial() {
+      if (this.kingSq[0] < 0 || this.kingSq[1] < 0) return false; // won by captures, not only by mate
       const b = this.board;
       let minors = 0, bishops = [];
       for (let sq = 0; sq < 64; sq++) {
@@ -388,6 +406,9 @@ function CosmicChessModule() {
       const check = this.inCheck();
       if (!legal.length) {
         if (check) return { over: true, result: this.side === WHITE ? '0-1' : '1-0', reason: 'checkmate', winner: this.side ^ 1, check };
+        if (!this.hasPieces(this.side)) {
+          return { over: true, result: this.side === WHITE ? '0-1' : '1-0', reason: 'capturing everything', winner: this.side ^ 1, check };
+        }
         return { over: true, result: '½-½', reason: 'stalemate', winner: -1, check };
       }
       if (this.insufficientMaterial()) return { over: true, result: '½-½', reason: 'insufficient material', winner: -1, check };
@@ -447,6 +468,8 @@ function CosmicChessModule() {
   // ---- Evaluation ----
   // VAL: plain piece values, used for move ordering and by the app (sacrifice detection).
   const VAL = [0, 100, 320, 330, 500, 900, 0];
+  const SPARE_KING = 400; // worth of a king that can be captured
+  const VICTIM = [0, 100, 320, 330, 500, 900, SPARE_KING];
   const SEE_VAL = [0, 100, 320, 330, 500, 900, 20000];
   // Separate middlegame / endgame values; the score blends them by how much material is left.
   const MG_VAL = [0, 82, 337, 365, 477, 1025, 0];
@@ -482,6 +505,7 @@ function CosmicChessModule() {
   const centerDist = sq => { const r = sq >> 3, c = sq & 7; return Math.max(3 - r, r - 4) + Math.max(3 - c, c - 4); };
   const kingDist = (a, b) => Math.abs((a >> 3) - (b >> 3)) + Math.abs((a & 7) - (b & 7));
   const cheb = (a, b) => Math.max(Math.abs((a >> 3) - (b >> 3)), Math.abs((a & 7) - (b & 7)));
+  const toKing = (k, sq) => (k < 0 ? 4 : cheb(k, sq)); // a middling distance when there is no one king
   // Endgame piece-square values: knights, bishops and queens like the centre.
   const EG_PST = [];
   for (let t = 0; t < 7; t++) {
@@ -508,6 +532,7 @@ function CosmicChessModule() {
     const bishops = E_BISHOPS, mat = E_MAT, pawns = E_PAWNS, queens = E_QUEENS;
     bishops[0] = bishops[1] = mat[0] = mat[1] = pawns[0] = pawns[1] = queens[0] = queens[1] = 0;
     const stamp = ++evalStamp;
+    const oneKingEach = pos.kingSq[0] >= 0 && pos.kingSq[1] >= 0;
     let bShade = -1, sameShade = false;
     const pa0 = pawnAtt[0], pa1 = pawnAtt[1], pf0 = pawnsOnFile[0], pf1 = pawnsOnFile[1];
     for (let f = 0; f < 8; f++) { pf0[f] = 0; pf1[f] = 0; whiteMaxRow[f] = -1; blackMinRow[f] = 8; }
@@ -517,7 +542,7 @@ function CosmicChessModule() {
       const p = b[sq];
       if (!p) continue;
       const t = typeOf(p), col = colorOf(p);
-      if (t === KING) continue;
+      if (t === KING) { if (pos.kingSq[col] < 0) mat[col] += SPARE_KING; continue; }
       phase += PHASE[t];
       mat[col] += VAL[t];
       if (t === PAWN) {
@@ -542,11 +567,12 @@ function CosmicChessModule() {
         }
       }
     }
-    if (!heavy && minors <= 1) return 0;
-    if (!heavy && minors === 2 && bishops[0] === 1 && bishops[1] === 1 && sameShade) return 0;
+    if (oneKingEach && !heavy && minors <= 1) return 0;
+    if (oneKingEach && !heavy && minors === 2 && bishops[0] === 1 && bishops[1] === 1 && sameShade) return 0;
 
     for (let col = 0; col < 2; col++) {
       const kz = kingZone[col], k = pos.kingSq[col];
+      if (k < 0) continue;
       kz[k] = stamp;
       const kt = KING_T[k];
       for (let i = 0; i < kt.length; i++) kz[kt[i]] = stamp;
@@ -567,17 +593,20 @@ function CosmicChessModule() {
         if (own[c] > 1) { mg -= sign * 5; eg -= sign * 12; }
         if ((c === 0 || !own[c - 1]) && (c === 7 || !own[c + 1])) { mg -= sign * 10; eg -= sign * 12; }
         const f0 = c > 0 ? c - 1 : 0, f1 = c < 7 ? c + 1 : 7;
-        let passed = true;
+        let passed = idx > 7; // not when stuck on the last row
         if (col === WHITE) { for (let f = f0; f <= f1; f++) if (blackMinRow[f] < r) { passed = false; break; } }
         else { for (let f = f0; f <= f1; f++) if (whiteMaxRow[f] > r) { passed = false; break; } }
         if (passed) {
           const rr = col === WHITE ? 7 - r : r;
           const front = col === WHITE ? sq - 8 : sq + 8;
           mg += sign * PASSED_MG[rr];
-          let e = PASSED_EG[rr] + (((cheb(pos.kingSq[col ^ 1], front) * 5 - cheb(pos.kingSq[col], front) * 2) * rr / 3) | 0);
+          let e = PASSED_EG[rr] + (((toKing(pos.kingSq[col ^ 1], front) * 5 - toKing(pos.kingSq[col], front) * 2) * rr / 3) | 0);
           if (b[front]) e -= (PASSED_EG[rr] / 3) | 0;
           eg += sign * e;
         }
+      } else if (t === KING && pos.kingSq[col] < 0) {
+        const v = SPARE_KING + (3 - centerDist(sq)) * 8;
+        mg += sign * v; eg += sign * v;
       } else if (t === KING) {
         mg += sign * KING_MG[idx]; eg += sign * KING_EG[idx];
         if ((col === WHITE && r >= 6) || (col === BLACK && r <= 1)) {
@@ -637,7 +666,7 @@ function CosmicChessModule() {
     let s = ((mg * phase + eg * (24 - phase)) / 24) | 0;
 
     const diff = mat[0] - mat[1];
-    if (diff) {
+    if (diff && oneKingEach) {
       const w = diff > 0 ? WHITE : BLACK;
       // Without pawns, a small material edge (rook v bishop etc.) is usually a draw.
       if (pawns[w] === 0 && Math.abs(diff) < 400) s = (s / 4) | 0;
@@ -677,13 +706,14 @@ function CosmicChessModule() {
     }
     return best;
   }
+  const seeVal = (pos, p) => (typeOf(p) === KING && pos.kingSq[colorOf(p)] < 0 ? SPARE_KING : SEE_VAL[typeOf(p)]);
   const SEE_GAIN = new Int32Array(40), SEE_REMOVED = new Int32Array(80);
   function see(pos, m) {
     const b = pos.board, from = moveFrom(m), to = moveTo(m), flags = moveFlags(m), promo = movePromo(m);
     let nRem = 0;
     const remove = s => { SEE_REMOVED[nRem++] = s; SEE_REMOVED[nRem++] = b[s]; b[s] = 0; };
-    SEE_GAIN[0] = flags & F_EP ? SEE_VAL[PAWN] : SEE_VAL[typeOf(b[to])];
-    let onSquare = promo ? SEE_VAL[promo] : SEE_VAL[typeOf(b[from])];
+    SEE_GAIN[0] = flags & F_EP ? SEE_VAL[PAWN] : seeVal(pos, b[to]);
+    let onSquare = promo ? SEE_VAL[promo] : seeVal(pos, b[from]);
     remove(from);
     if (flags & F_EP) remove(to + (pos.side === WHITE ? 8 : -8));
     let side = pos.side ^ 1, d = 0;
@@ -693,7 +723,7 @@ function CosmicChessModule() {
       d++;
       SEE_GAIN[d] = onSquare - SEE_GAIN[d - 1];
       if (Math.max(-SEE_GAIN[d - 1], SEE_GAIN[d]) < 0) break;
-      onSquare = SEE_VAL[typeOf(b[s])];
+      onSquare = seeVal(pos, b[s]);
       remove(s);
       side ^= 1;
     }
@@ -719,14 +749,19 @@ function CosmicChessModule() {
 
   const S = { nodes: 0, deadline: 0, stop: false, rootBest: 0, rootScore: 0, exclude: 0, qMax: MAX_PLY, extMax: MAX_PLY };
 
-  // Custom boards can hold armies of queens, where capture and check sequences branch so much that even a
-  // one-move search never finishes. With 8 or more queens those sequences are cut short; ordinary
-  // games never get near that and search exactly as before.
+  // Custom boards can hold huge armies, where capture and check sequences branch so much that even a
+  // one-move search never finishes. With 8 or more queens, or more than 20 pieces besides pawns, those
+  // sequences are cut short; ordinary games (16 at most) search exactly as before.
   function setLimits(pos) {
-    let queens = 0;
-    for (let sq = 0; sq < 64; sq++) if (typeOf(pos.board[sq]) === QUEEN) queens++;
-    S.qMax = queens < 8 ? MAX_PLY : queens < 14 ? 3 : 1;
-    S.extMax = queens < 8 ? MAX_PLY : queens < 14 ? 4 : 2;
+    let queens = 0, pieces = 0;
+    for (let sq = 0; sq < 64; sq++) {
+      const t = typeOf(pos.board[sq]);
+      if (t === QUEEN) queens++;
+      if (t > PAWN) pieces++;
+    }
+    const level = queens >= 14 || pieces > 30 ? 2 : queens >= 8 || pieces > 20 ? 1 : 0;
+    S.qMax = [MAX_PLY, 3, 1][level];
+    S.extMax = [MAX_PLY, 4, 2][level];
   }
 
   // Last resort when time runs out before a one-move search is done: the best move by a static look,
@@ -738,7 +773,7 @@ function CosmicChessModule() {
       pos.makeMove(m);
       let s = -evaluate(pos), loss = 0;
       const replies = pos.genMoves(true);
-      if (pos.inCheck() && !pos.legalMoves().length) s = MATE - 1;
+      if ((pos.inCheck() && !pos.legalMoves().length) || !pos.hasPieces(pos.side)) s = MATE - 1;
       else for (const r of replies) if (moveFlags(r) & F_CAP) loss = Math.max(loss, see(pos, r));
       pos.undoMove();
       if (s - loss > score) { score = s - loss; best = m; }
@@ -758,8 +793,8 @@ function CosmicChessModule() {
     if (flags & F_CAP) {
       const victim = flags & F_EP ? PAWN : typeOf(pos.board[moveTo(m)]);
       const attacker = typeOf(pos.board[moveFrom(m)]);
-      const mvvlva = VAL[victim] * 10 - VAL[attacker] / 10 + (promo === QUEEN ? 9000 : 0);
-      if (VAL[attacker] <= VAL[victim] || promo === QUEEN) return 2000000 + mvvlva;
+      const mvvlva = VICTIM[victim] * 10 - VAL[attacker] / 10 + (promo === QUEEN ? 9000 : 0);
+      if (VAL[attacker] <= VICTIM[victim] || promo === QUEEN) return 2000000 + mvvlva;
       const s = see(pos, m);
       return s >= 0 ? 2000000 + mvvlva : -1000000 + s; // losing captures go after the quiet moves
     }
@@ -799,7 +834,7 @@ function CosmicChessModule() {
     const moves = pos.genMoves(!inCheck);
     const scores = moves.map(m => {
       const f = moveFlags(m);
-      return f & F_CAP ? VAL[f & F_EP ? PAWN : typeOf(pos.board[moveTo(m)])] * 10 - VAL[typeOf(pos.board[moveFrom(m)])] / 10 : 0;
+      return f & F_CAP ? VICTIM[f & F_EP ? PAWN : typeOf(pos.board[moveTo(m)])] * 10 - VAL[typeOf(pos.board[moveFrom(m)])] / 10 : 0;
     });
     let legal = 0, best = stand;
     for (let i = 0; i < moves.length; i++) {
@@ -807,8 +842,8 @@ function CosmicChessModule() {
       const flags = moveFlags(m), promo = movePromo(m);
       if (!inCheck && !promo) {
         const victim = flags & F_EP ? PAWN : typeOf(pos.board[moveTo(m)]);
-        if (stand + VAL[victim] + 200 <= alpha) continue;                       // can't raise alpha
-        if (VAL[typeOf(pos.board[moveFrom(m)])] > VAL[victim] && see(pos, m) < 0) continue; // loses material
+        if (stand + VICTIM[victim] + 200 <= alpha) continue;                       // can't raise alpha
+        if (VAL[typeOf(pos.board[moveFrom(m)])] > VICTIM[victim] && see(pos, m) < 0) continue; // loses material
       }
       pos.makeMove(m);
       if (pos.isAttacked(pos.kingSq[pos.side ^ 1], pos.side)) { pos.undoMove(); continue; }
@@ -923,7 +958,7 @@ function CosmicChessModule() {
       }
       if (quiet) quiets.push(m);
     }
-    if (!legal) return inCheck ? -MATE + ply : 0;
+    if (!legal) return inCheck || !pos.hasPieces(pos.side) ? -MATE + ply : 0;
 
     let store = best;
     if (store > MATE_BOUND) store += ply; else if (store < -MATE_BOUND) store -= ply;
@@ -1069,7 +1104,7 @@ function CosmicChessModule() {
   function analyze(pos, opts) {
     opts = opts || {};
     const legal = pos.legalMoves();
-    if (!legal.length) return { score: pos.inCheck() ? -MATE : 0, best: null, second: null, legalCount: 0 };
+    if (!legal.length) return { score: pos.inCheck() || !pos.hasPieces(pos.side) ? -MATE : 0, best: null, second: null, legalCount: 0 };
     if (pos.insufficientMaterial() || pos.halfmove >= 100 || pos.isRepetition(2)) {
       return { score: 0, best: null, second: null, legalCount: legal.length, drawn: true };
     }
@@ -1086,7 +1121,7 @@ function CosmicChessModule() {
   const isBookMove = (line, uci) => !!(BOOK[line] && BOOK[line].includes(uci));
 
   return {
-    MATE_BOUND, VAL, analyze, isBookMove, see,
+    MATE_BOUND, VAL, VICTIM, analyze, isBookMove, see,
     WHITE, BLACK, PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING, F_CAP, F_EP, F_CASTLE,
     START_FEN, Position, think, perft, evaluate, clearTT, toUci, sqName, sqFromName,
     moveFrom, moveTo, movePromo, moveFlags, colorOf, typeOf,

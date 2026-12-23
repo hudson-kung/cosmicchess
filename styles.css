@@ -406,9 +406,12 @@ button.small { padding: 6px 10px; font-size: 13px; }
 .palette button.active { background: rgba(139, 123, 255, 0.55); border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 .palette .pc { width: 34px; height: 34px; display: block; margin: 0 auto; }
 .palette .n { position: absolute; left: 0; right: 0; bottom: 1px; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.edit-msg { margin-top: 12px; min-height: 52px; font-size: 13px; line-height: 1.35; color: var(--muted); }
+.edit-msg { margin-top: 12px; min-height: 36px; font-size: 13px; line-height: 1.35; color: var(--muted); }
 .edit-msg.bad { color: #ff9c9c; }
-.edit-msg + h3 { margin-top: 4px; }
+.edit-msg + .edit-rules + h3 { margin-top: 8px; }
+.edit-rules { font-size: 13px; line-height: 1.35; color: var(--muted); }
+.edit-rules div + div { margin-top: 6px; }
+.edit-rules b { color: var(--text); }
 .edit-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
 .edit-row button { margin: 0; width: 100%; padding: 9px 6px; font-size: 13.5px; }
 @media (max-width: 480px) {

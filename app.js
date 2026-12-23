@@ -317,7 +317,7 @@
     if (!att) return 0;
     const defended = pos.isAttacked(to, mover);
     if (att === KING && defended) return 0;
-    const net = (defended ? C.VAL[t] - C.VAL[att] : C.VAL[t]) - (capT ? C.VAL[capT] : 0);
+    const net = (defended ? C.VAL[t] - C.VAL[att] : C.VAL[t]) - (capT ? C.VICTIM[capT] : 0);
     return net >= 200 ? net : 0; // material given up, or 0 if this isn't a sacrifice
   }
 
@@ -609,11 +609,11 @@
       startCounts = { fen: G.startFen, counts: countPieces(new C.Position(G.startFen).board) };
     }
     const opp = color ^ 1;
-    const taken = [0, PAWN, 2, 3, 4, 5].map(t => (t ? Math.max(0, startCounts.counts[opp][t] - counts[opp][t]) : 0));
+    const taken = [0, PAWN, 2, 3, 4, 5, KING].map(t => (t ? Math.max(0, startCounts.counts[opp][t] - counts[opp][t]) : 0));
     // Big custom armies: too many to line up, so show one of each with a count.
     const compact = taken.reduce((a, b) => a + b, 0) > 15;
     let html = '';
-    for (const t of [PAWN, 2, 3, 4, 5]) {
+    for (const t of [PAWN, 2, 3, 4, 5, KING]) {
       if (compact && taken[t]) html += `${pieceSvg(t, opp)}<span class="times">×${taken[t]}</span>`;
       else html += pieceSvg(t, opp).repeat(taken[t]);
     }
@@ -1123,12 +1123,12 @@
   const mkPiece = (color, type) => (color << 3) | type;
   const START_BOARD = Array.from(new C.Position(C.START_FEN).board);
 
-  // FEN for a hand-made board. Castling is allowed where a king and rook stand on their usual squares.
+  // FEN for a hand-made board. Castling is allowed where a side's only king and a rook stand on their usual squares.
   function fenOf(squares, side) {
     const p = new C.Position(C.START_FEN);
     p.board = Int8Array.from(squares);
     p.side = side;
-    const has = (sq, color, type) => squares[sq] === mkPiece(color, type);
+    const has = (sq, color, type) => squares[sq] === mkPiece(color, type) && (type !== KING || p.findKing(color) === sq);
     p.castling = (has(60, WHITE, KING) ? (has(63, WHITE, 4) ? 1 : 0) | (has(56, WHITE, 4) ? 2 : 0) : 0) |
       (has(4, BLACK, KING) ? (has(7, BLACK, 4) ? 4 : 0) | (has(0, BLACK, 4) ? 8 : 0) : 0);
     return p.fen();
@@ -1137,7 +1137,9 @@
   // Why a game can't start from this position, or '' if it can.
   function boardProblem(fen) {
     let p;
-    try { p = new C.Position(fen); } catch { return 'Each side needs a king.'; }
+    try { p = new C.Position(fen); } catch { return 'This board can\'t be read.'; }
+    const empty = [WHITE, BLACK].filter(c => !p.hasPieces(c));
+    if (empty.length) return `${empty.length === 2 ? 'The board is empty' : `${colorWord(empty[0])} has no pieces`}. Each side needs at least one piece to play.`;
     if (p.inCheck(p.side ^ 1)) {
       return `${colorWord(p.side ^ 1)}'s king is already under attack and ${colorWord(p.side)} moves first. Move the king, block the attack, or change who moves first.`;
     }
@@ -1157,7 +1159,7 @@
     if (G.started && !G.over) return;
     goToMenu(); // leave a finished game's board behind
     const p = new C.Position(boardFen());
-    G.edit = { board: Array.from(p.board), side: p.side, tool: 'move', note: '' };
+    G.edit = { board: Array.from(p.board), side: p.side, tool: 'move' };
     render();
     renderEditor();
   }
@@ -1181,7 +1183,7 @@
     const E = G.edit;
     if (!E) return;
     const fen = fenOf(E.board, E.side), counts = countPieces(E.board);
-    G.pos = new C.Position(fen); // kings can't be removed, so this always loads
+    G.pos = new C.Position(fen);
     renderSquares();
     renderPieces();
     for (const [id, color] of [['paletteW', WHITE], ['paletteB', BLACK]]) {
@@ -1194,25 +1196,17 @@
     document.querySelectorAll('#editTools button').forEach(b => b.classList.toggle('active', b.dataset.tool === E.tool));
     document.querySelectorAll('#firstSeg button').forEach(b => b.classList.toggle('active', +b.dataset.side === E.side));
     const problem = boardProblem(fen);
-    $('editMsg').textContent = E.note || problem || (E.tool === 'move' ? 'Drag pieces to move them. Drag one off the board to remove it.'
+    $('editRules').innerHTML = [WHITE, BLACK].map(c => {
+      const kings = counts[c][KING];
+      if (kings === 1 || !counts[c].some(n => n)) return '';
+      return `<div>${kings ? `<b>${colorWord(c)} has ${kings} kings.</b> They can be captured until one is left, then checkmate counts.`
+        : `<b>${colorWord(c)} has no king.</b> ${colorWord(c ^ 1)} wins by capturing everything.`}</div>`;
+    }).join('');
+    $('editMsg').textContent = problem || (E.tool === 'move' ? 'Drag pieces to move them. Drag one off the board to remove it.'
       : E.tool === 'erase' ? 'Click or drag over pieces to remove them.' : 'Click or drag across squares to place this piece.');
-    $('editMsg').classList.toggle('bad', !!(problem || E.note));
+    $('editMsg').classList.toggle('bad', !!problem);
     $('editDone').disabled = !!problem;
     $('editDefault').disabled = E.side === WHITE && E.board.every((p, i) => p === START_BOARD[i]);
-  }
-
-  // Put `piece` (0 = empty) on a square, or explain why it can't go there.
-  function editSet(sq, piece) {
-    const E = G.edit, there = E.board[sq], type = C.typeOf(piece), color = C.colorOf(piece);
-    if (there === piece) return true;
-    if (C.typeOf(there) === KING) { E.note = 'Each side needs its king, so it can only be moved.'; return false; }
-    if (type === PAWN && sq >> 3 === (color === WHITE ? 0 : 7)) {
-      E.note = `${colorWord(color)} pawns can't go on the row where they would promote.`;
-      return false;
-    }
-    if (type === KING) E.board[E.board.indexOf(piece)] = 0; // one king each: placing it moves it
-    E.board[sq] = piece;
-    return true;
   }
 
   let editDrag = null;
@@ -1221,7 +1215,6 @@
     if (sq < 0 || editDrag || (e.button !== 0 && e.button !== 2)) return;
     e.preventDefault();
     board.setPointerCapture(e.pointerId);
-    E.note = '';
     if (E.tool === 'move' && e.button === 0) {
       if (E.board[sq]) editDrag = { from: sq, el: pieceEls.get(sq) };
       else renderEditor();
@@ -1229,8 +1222,8 @@
     }
     // Painting: starting on a square that already holds the chosen piece removes instead.
     const tool = e.button === 2 || E.tool === 'erase' ? 0 : +E.tool;
-    editDrag = { paint: tool && E.board[sq] === tool && C.typeOf(tool) !== KING ? 0 : tool, x: e.clientX, y: e.clientY };
-    editSet(sq, editDrag.paint);
+    editDrag = { paint: tool && E.board[sq] === tool ? 0 : tool, x: e.clientX, y: e.clientY };
+    E.board[sq] = editDrag.paint;
     renderEditor();
   }
   function editMove(e) {
@@ -1249,9 +1242,8 @@
     for (let i = 1; i <= steps; i++) {
       const sq = sqFromPoint(editDrag.x + (dx * i) / steps, editDrag.y + (dy * i) / steps);
       if (sq < 0 || G.edit.board[sq] === editDrag.paint) continue;
-      const note = G.edit.note;
-      if (editSet(sq, editDrag.paint)) changed = true;
-      else G.edit.note = note; // sweeping past a king is fine, no need to mention it
+      G.edit.board[sq] = editDrag.paint;
+      changed = true;
     }
     editDrag.x = e.clientX; editDrag.y = e.clientY;
     if (changed) renderEditor();
@@ -1263,8 +1255,8 @@
     try { board.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
     if (d.el && !cancelled) {
       const to = sqFromPoint(e.clientX, e.clientY), piece = E.board[d.from];
-      if (to < 0) editSet(d.from, 0);
-      else if (to !== d.from && editSet(to, piece) && C.typeOf(piece) !== KING) E.board[d.from] = 0;
+      E.board[d.from] = 0;
+      if (to >= 0) E.board[to] = piece;
     }
     renderEditor();
   }
@@ -1274,10 +1266,9 @@
     if (!btn || !E) return;
     if (btn.dataset.tool) E.tool = /^\d+$/.test(btn.dataset.tool) ? +btn.dataset.tool : btn.dataset.tool;
     else if (btn.dataset.side) E.side = +btn.dataset.side;
-    else if (btn.id === 'editClear') E.board = E.board.map(p => (C.typeOf(p) === KING ? p : 0));
+    else if (btn.id === 'editClear') E.board = E.board.map(() => 0);
     else if (btn.id === 'editDefault') { E.board = START_BOARD.slice(); E.side = WHITE; }
     else return;
-    E.note = '';
     renderEditor();
   });
   $('editDone').onclick = () => closeEditor(true);
