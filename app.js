@@ -131,7 +131,6 @@
     `<svg class="pc pc-${color === WHITE ? 'w' : 'b'}" viewBox="0 0 100 100" aria-hidden="true">${PIECE_ART[type]}</svg>`;
   const PIECE_NAME = ['', 'pawn', 'knight', 'bishop', 'rook', 'queen', 'king'];
   const VALUE = [0, 1, 3, 3, 5, 9, 0];
-  const START_COUNT = [0, 8, 2, 2, 2, 1, 1];
 
   const store = {
     get(k, d) { try { const v = localStorage.getItem('cosmicchess.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -176,7 +175,12 @@
     // Both sides: moves ahead of the shown position (after stepping back), next move first,
     // and the players and result of a game loaded from a PGN.
     future: [], pgn: null, modalCloses: false,
+    // Custom starting board: a FEN, or null for the normal one. `edit` is set while the board editor
+    // is open: { board, side, tool, before }.
+    customFen: null, edit: null,
   };
+  // The position new games start from.
+  const boardFen = () => G.customFen || C.START_FEN;
 
   // ---------------- Engine workers (one plays, one reviews moves) ----------------
   let reqSeq = 0;
@@ -591,15 +595,27 @@
     th.classList.toggle('on', G.thinking);
   }
 
-  function capturedHtml(color) {
-    // Pieces of the opposite colour that `color` has captured, plus material lead.
+  function countPieces(board) {
     const counts = [[0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0]];
-    for (const p of G.pos.board) if (p) counts[C.colorOf(p)][C.typeOf(p)]++;
+    for (const p of board) if (p) counts[C.colorOf(p)][C.typeOf(p)]++;
+    return counts;
+  }
+  let startCounts = { fen: '', counts: null }; // pieces on the board the game started from
+  function capturedHtml(color) {
+    if (G.edit) return '';
+    // Pieces of the opposite colour that `color` has captured, plus material lead.
+    const counts = countPieces(G.pos.board);
+    if (startCounts.fen !== G.startFen) {
+      startCounts = { fen: G.startFen, counts: countPieces(new C.Position(G.startFen).board) };
+    }
     const opp = color ^ 1;
+    const taken = [0, PAWN, 2, 3, 4, 5].map(t => (t ? Math.max(0, startCounts.counts[opp][t] - counts[opp][t]) : 0));
+    // Big custom armies: too many to line up, so show one of each with a count.
+    const compact = taken.reduce((a, b) => a + b, 0) > 15;
     let html = '';
     for (const t of [PAWN, 2, 3, 4, 5]) {
-      const n = Math.max(0, START_COUNT[t] - counts[opp][t]);
-      html += pieceSvg(t, opp).repeat(n);
+      if (compact && taken[t]) html += `${pieceSvg(t, opp)}<span class="times">×${taken[t]}</span>`;
+      else html += pieceSvg(t, opp).repeat(taken[t]);
     }
     let mat = 0;
     for (let t = 1; t <= 5; t++) mat += VALUE[t] * (counts[color][t] - counts[opp][t]);
@@ -688,7 +704,7 @@
   }
 
   function updateButtons() {
-    const playerMoves = G.playerColor === WHITE || both() ? G.uci.length >= 1 : G.uci.length >= 2;
+    const playerMoves = G.uci.length >= (G.playerColor === startSide() || both() ? 1 : 2);
     // A resignation is final: it can't be taken back with Undo.
     $('undoBtn').disabled = !G.started || !playerMoves || !!(G.over && G.over.reason === 'resignation');
     $('hintBtn').disabled = !playerTurn();
@@ -715,7 +731,11 @@
   function render(anim) {
     // While a game is being played the opponent/colour picker is hidden: the only way out is Resign.
     const inGame = G.started && (!G.over || G.awaitNext);
-    $('setupCard').hidden = inGame;
+    $('setupCard').hidden = inGame || !!G.edit;
+    $('editCard').hidden = !G.edit;
+    $('playCard').hidden = !!G.edit;
+    $('boardTools').hidden = inGame || !!G.edit;
+    $('defaultBoardBtn').disabled = !G.customFen;
     document.body.classList.toggle('in-game', inGame);
     renderSquares();
     renderPieces(anim);
@@ -746,7 +766,7 @@
       const choice = G.colorChoice === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : G.colorChoice;
       G.playerColor = choice === 'w' ? WHITE : BLACK;
     }
-    G.startFen = C.START_FEN;
+    G.startFen = boardFen();
     G.pos = new C.Position(G.startFen);
     G.uci = []; G.san = []; G.future = []; G.pgn = null;
     G.over = null; G.started = true; G.userFlip = false;
@@ -763,8 +783,8 @@
     G.gameId++;
     resetReview(0);
     G.analysis = []; G.marks = []; G.popped = new Set();
-    G.pos = new C.Position(C.START_FEN);
-    G.startFen = C.START_FEN;
+    G.startFen = boardFen();
+    G.pos = new C.Position(G.startFen);
     G.uci = []; G.san = []; G.future = []; G.pgn = null;
     G.started = false; G.over = null; G.userFlip = false; G.watch = null; G.paused = false;
     G.selected = -1; G.targets = []; G.lastMove = null; G.hint = null; G.evalCp = 0;
@@ -1099,10 +1119,177 @@
     if (G.pendingPromo != null) { G.pendingPromo = null; G.selected = -1; G.targets = []; }
   }
 
+  // ---------------- Board editor (custom starting positions) ----------------
+  const mkPiece = (color, type) => (color << 3) | type;
+  const START_BOARD = Array.from(new C.Position(C.START_FEN).board);
+
+  // FEN for a hand-made board. Castling is allowed where a king and rook stand on their usual squares.
+  function fenOf(squares, side) {
+    const p = new C.Position(C.START_FEN);
+    p.board = Int8Array.from(squares);
+    p.side = side;
+    const has = (sq, color, type) => squares[sq] === mkPiece(color, type);
+    p.castling = (has(60, WHITE, KING) ? (has(63, WHITE, 4) ? 1 : 0) | (has(56, WHITE, 4) ? 2 : 0) : 0) |
+      (has(4, BLACK, KING) ? (has(7, BLACK, 4) ? 4 : 0) | (has(0, BLACK, 4) ? 8 : 0) : 0);
+    return p.fen();
+  }
+
+  // Why a game can't start from this position, or '' if it can.
+  function boardProblem(fen) {
+    let p;
+    try { p = new C.Position(fen); } catch { return 'Each side needs a king.'; }
+    if (p.inCheck(p.side ^ 1)) {
+      return `${colorWord(p.side ^ 1)}'s king is already under attack and ${colorWord(p.side)} moves first. Move the king, block the attack, or change who moves first.`;
+    }
+    const st = p.status();
+    if (!st.over) return '';
+    if (st.reason === 'checkmate') return `${colorWord(p.side)} is already in checkmate here.`;
+    if (st.reason === 'stalemate') return `${colorWord(p.side)} moves first but has no legal move.`;
+    return 'There are not enough pieces here to win. Add some more.';
+  }
+
+  function saveCustomFen(fen) {
+    G.customFen = fen === C.START_FEN ? null : fen;
+    store.set('customFen', G.customFen);
+  }
+
+  function openEditor() {
+    if (G.started && !G.over) return;
+    goToMenu(); // leave a finished game's board behind
+    const p = new C.Position(boardFen());
+    G.edit = { board: Array.from(p.board), side: p.side, tool: 'move', note: '' };
+    render();
+    renderEditor();
+  }
+  function closeEditor(save) {
+    if (!G.edit) return;
+    if (save) {
+      const fen = fenOf(G.edit.board, G.edit.side);
+      if (boardProblem(fen)) return;
+      saveCustomFen(fen);
+    }
+    G.edit = null; editDrag = null;
+    goToMenu();
+  }
+  function resetBoard() {
+    if (G.started && !G.over) return;
+    saveCustomFen(C.START_FEN);
+    goToMenu();
+  }
+
+  function renderEditor() {
+    const E = G.edit;
+    if (!E) return;
+    const fen = fenOf(E.board, E.side), counts = countPieces(E.board);
+    G.pos = new C.Position(fen); // kings can't be removed, so this always loads
+    renderSquares();
+    renderPieces();
+    for (const [id, color] of [['paletteW', WHITE], ['paletteB', BLACK]]) {
+      $(id).innerHTML = [KING, 5, 4, 3, 2, PAWN].map(t => {
+        const key = mkPiece(color, t), label = `${colorWord(color)} ${PIECE_NAME[t]}`;
+        return `<button type="button" data-tool="${key}" class="${E.tool === key ? 'active' : ''}" title="${label}" aria-label="${label}, ${counts[color][t]} on the board">` +
+          `${pieceSvg(t, color)}<span class="n">${counts[color][t]}</span></button>`;
+      }).join('');
+    }
+    document.querySelectorAll('#editTools button').forEach(b => b.classList.toggle('active', b.dataset.tool === E.tool));
+    document.querySelectorAll('#firstSeg button').forEach(b => b.classList.toggle('active', +b.dataset.side === E.side));
+    const problem = boardProblem(fen);
+    $('editMsg').textContent = E.note || problem || (E.tool === 'move' ? 'Drag pieces to move them. Drag one off the board to remove it.'
+      : E.tool === 'erase' ? 'Click or drag over pieces to remove them.' : 'Click or drag across squares to place this piece.');
+    $('editMsg').classList.toggle('bad', !!(problem || E.note));
+    $('editDone').disabled = !!problem;
+    $('editDefault').disabled = E.side === WHITE && E.board.every((p, i) => p === START_BOARD[i]);
+  }
+
+  // Put `piece` (0 = empty) on a square, or explain why it can't go there.
+  function editSet(sq, piece) {
+    const E = G.edit, there = E.board[sq], type = C.typeOf(piece), color = C.colorOf(piece);
+    if (there === piece) return true;
+    if (C.typeOf(there) === KING) { E.note = 'Each side needs its king, so it can only be moved.'; return false; }
+    if (type === PAWN && sq >> 3 === (color === WHITE ? 0 : 7)) {
+      E.note = `${colorWord(color)} pawns can't go on the row where they would promote.`;
+      return false;
+    }
+    if (type === KING) E.board[E.board.indexOf(piece)] = 0; // one king each: placing it moves it
+    E.board[sq] = piece;
+    return true;
+  }
+
+  let editDrag = null;
+  function editDown(e) {
+    const sq = sqFromPoint(e.clientX, e.clientY), E = G.edit;
+    if (sq < 0 || editDrag || (e.button !== 0 && e.button !== 2)) return;
+    e.preventDefault();
+    board.setPointerCapture(e.pointerId);
+    E.note = '';
+    if (E.tool === 'move' && e.button === 0) {
+      if (E.board[sq]) editDrag = { from: sq, el: pieceEls.get(sq) };
+      else renderEditor();
+      return;
+    }
+    // Painting: starting on a square that already holds the chosen piece removes instead.
+    const tool = e.button === 2 || E.tool === 'erase' ? 0 : +E.tool;
+    editDrag = { paint: tool && E.board[sq] === tool && C.typeOf(tool) !== KING ? 0 : tool, x: e.clientX, y: e.clientY };
+    editSet(sq, editDrag.paint);
+    renderEditor();
+  }
+  function editMove(e) {
+    if (!editDrag) return;
+    const r = board.getBoundingClientRect(), size = r.width / 8;
+    if (editDrag.el) {
+      editDrag.el.classList.add('dragging');
+      editDrag.el.style.left = (e.clientX - r.left - size / 2) + 'px';
+      editDrag.el.style.top = (e.clientY - r.top - size / 2) + 'px';
+      return;
+    }
+    // Fill every square the pointer passed over, even when it moves fast.
+    const dx = e.clientX - editDrag.x, dy = e.clientY - editDrag.y;
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / (size / 3)));
+    let changed = false;
+    for (let i = 1; i <= steps; i++) {
+      const sq = sqFromPoint(editDrag.x + (dx * i) / steps, editDrag.y + (dy * i) / steps);
+      if (sq < 0 || G.edit.board[sq] === editDrag.paint) continue;
+      const note = G.edit.note;
+      if (editSet(sq, editDrag.paint)) changed = true;
+      else G.edit.note = note; // sweeping past a king is fine, no need to mention it
+    }
+    editDrag.x = e.clientX; editDrag.y = e.clientY;
+    if (changed) renderEditor();
+  }
+  function editUp(e, cancelled) {
+    if (!editDrag) return;
+    const d = editDrag, E = G.edit;
+    editDrag = null;
+    try { board.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+    if (d.el && !cancelled) {
+      const to = sqFromPoint(e.clientX, e.clientY), piece = E.board[d.from];
+      if (to < 0) editSet(d.from, 0);
+      else if (to !== d.from && editSet(to, piece) && C.typeOf(piece) !== KING) E.board[d.from] = 0;
+    }
+    renderEditor();
+  }
+
+  document.querySelector('#editCard').addEventListener('click', e => {
+    const btn = e.target.closest('button'), E = G.edit;
+    if (!btn || !E) return;
+    if (btn.dataset.tool) E.tool = /^\d+$/.test(btn.dataset.tool) ? +btn.dataset.tool : btn.dataset.tool;
+    else if (btn.dataset.side) E.side = +btn.dataset.side;
+    else if (btn.id === 'editClear') E.board = E.board.map(p => (C.typeOf(p) === KING ? p : 0));
+    else if (btn.id === 'editDefault') { E.board = START_BOARD.slice(); E.side = WHITE; }
+    else return;
+    E.note = '';
+    renderEditor();
+  });
+  $('editDone').onclick = () => closeEditor(true);
+  $('editCancel').onclick = () => closeEditor(false);
+  $('editBoardBtn').onclick = openEditor;
+  $('defaultBoardBtn').onclick = resetBoard;
+
   let drag = null;
   const board = $('board');
 
   board.addEventListener('pointerdown', e => {
+    if (G.edit) { editDown(e); return; }
     if (e.button !== 0 || !$('promo').hidden) return;
     if (!playerTurn()) return;
     const sq = sqFromPoint(e.clientX, e.clientY);
@@ -1122,6 +1309,7 @@
   });
 
   board.addEventListener('pointermove', e => {
+    if (G.edit) { editMove(e); return; }
     if (!drag) return;
     if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4) return;
     drag.moved = true;
@@ -1138,6 +1326,7 @@
   });
 
   function endDrag(e, cancelled) {
+    if (G.edit) { editUp(e, cancelled); return; }
     if (!drag) return;
     const d = drag;
     drag = null;
@@ -1334,6 +1523,12 @@
   // Debug/testing handle.
   window.cosmicChess = { G, C, applyUci: u => { const m = G.pos.moveFromUci(u); if (m) applyMove(m); return !!m; } };
 
+  {
+    const saved = store.get('customFen', null);
+    if (typeof saved === 'string' && !boardProblem(saved)) G.customFen = saved;
+    G.startFen = boardFen();
+    G.pos = new C.Position(G.startFen);
+  }
   renderBotList();
   renderColorSeg();
   renderSoundBtn();

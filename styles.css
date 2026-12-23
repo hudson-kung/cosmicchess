@@ -393,3 +393,24 @@ button.small { padding: 6px 10px; font-size: 13px; }
 /* Bot avatars with a picture */
 .avatar.pic { padding: 0; overflow: hidden; }
 .avatar.pic img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit; }
+
+/* ---------- Board editor ---------- */
+.captured .times { font-size: 12px; font-weight: 700; margin: 0 8px 0 8px; }
+.captured .times + .pc { margin-left: 0; }
+.board-tools { margin-left: auto; display: flex; gap: 6px; flex: none; }
+.board-tools[hidden] { display: none; }
+.board-tools button { white-space: nowrap; }
+.palette { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.palette button { position: relative; padding: 4px 2px 15px; background: rgba(200, 190, 240, 0.28); }
+.palette button:hover:not(:disabled) { background: rgba(200, 190, 240, 0.4); }
+.palette button.active { background: rgba(139, 123, 255, 0.55); border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.palette .pc { width: 34px; height: 34px; display: block; margin: 0 auto; }
+.palette .n { position: absolute; left: 0; right: 0; bottom: 1px; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.edit-msg { margin-top: 12px; min-height: 52px; font-size: 13px; line-height: 1.35; color: var(--muted); }
+.edit-msg.bad { color: #ff9c9c; }
+.edit-msg + h3 { margin-top: 4px; }
+.edit-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
+.edit-row button { margin: 0; width: 100%; padding: 9px 6px; font-size: 13.5px; }
+@media (max-width: 480px) {
+  .board-tools button { padding: 6px 7px; font-size: 11.5px; }
+}

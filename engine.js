@@ -717,7 +717,34 @@ function CosmicChessModule() {
   }
   const LMP_LIMIT = [0, 6, 9, 14, 21];
 
-  const S = { nodes: 0, deadline: 0, stop: false, rootBest: 0, rootScore: 0, exclude: 0 };
+  const S = { nodes: 0, deadline: 0, stop: false, rootBest: 0, rootScore: 0, exclude: 0, qMax: MAX_PLY, extMax: MAX_PLY };
+
+  // Custom boards can hold armies of queens, where capture and check sequences branch so much that even a
+  // one-move search never finishes. With 8 or more queens those sequences are cut short; ordinary
+  // games never get near that and search exactly as before.
+  function setLimits(pos) {
+    let queens = 0;
+    for (let sq = 0; sq < 64; sq++) if (typeOf(pos.board[sq]) === QUEEN) queens++;
+    S.qMax = queens < 8 ? MAX_PLY : queens < 14 ? 3 : 1;
+    S.extMax = queens < 8 ? MAX_PLY : queens < 14 ? 4 : 2;
+  }
+
+  // Last resort when time runs out before a one-move search is done: the best move by a static look,
+  // counting what the opponent's best capture wins back.
+  function quickPick(pos, legal, exclude) {
+    let best = 0, score = -INF;
+    for (const m of legal) {
+      if (m === exclude) continue;
+      pos.makeMove(m);
+      let s = -evaluate(pos), loss = 0;
+      const replies = pos.genMoves(true);
+      if (pos.inCheck() && !pos.legalMoves().length) s = MATE - 1;
+      else for (const r of replies) if (moveFlags(r) & F_CAP) loss = Math.max(loss, see(pos, r));
+      pos.undoMove();
+      if (s - loss > score) { score = s - loss; best = m; }
+    }
+    return { best, score };
+  }
 
   function clearTT() { ttFlag.fill(0); history.fill(0); }
 
@@ -758,9 +785,9 @@ function CosmicChessModule() {
     return S.stop;
   }
 
-  function quiesce(pos, alpha, beta, ply) {
+  function quiesce(pos, alpha, beta, ply, qd = 0) {
     if (timeUp()) return 0;
-    if (ply >= MAX_PLY - 1) return evaluate(pos);
+    if (ply >= MAX_PLY - 1 || qd >= S.qMax) return evaluate(pos);
     const inCheck = pos.inCheck();
     let stand = -INF;
     if (!inCheck) {
@@ -786,7 +813,7 @@ function CosmicChessModule() {
       pos.makeMove(m);
       if (pos.isAttacked(pos.kingSq[pos.side ^ 1], pos.side)) { pos.undoMove(); continue; }
       legal++;
-      const s = -quiesce(pos, -beta, -alpha, ply + 1);
+      const s = -quiesce(pos, -beta, -alpha, ply + 1, qd + 1);
       pos.undoMove();
       if (S.stop) return 0;
       if (s > best) best = s;
@@ -807,7 +834,7 @@ function CosmicChessModule() {
       if (alpha >= beta) return alpha;
     }
     const inCheck = pos.inCheck();
-    if (inCheck) depth++;
+    if (inCheck && ply < S.extMax) depth++;
     if (depth <= 0 || ply >= MAX_PLY - 1) return quiesce(pos, alpha, beta, ply);
 
     const idx = pos.hlo & TT_MASK;
@@ -972,6 +999,7 @@ function CosmicChessModule() {
     const start = Date.now();
     const result = (m, score, depth) => ({ move: m, uci: toUci(m), score, depth, nodes: S.nodes, ms: Date.now() - start });
     S.nodes = 0; S.stop = false; S.exclude = 0;
+    setLimits(pos);
     S.deadline = start + (opts.timeMs || 1000);
 
     if (opts.useBook && opts.bookLine != null) {
@@ -995,7 +1023,7 @@ function CosmicChessModule() {
         if (s < worstScore) { worstScore = s; worst = [m]; }
         else if (s === worstScore) worst.push(m);
       }
-      if (!worst.length) worst = [legal[(Math.random() * legal.length) | 0]];
+      if (!worst.length) return result(legal[(Math.random() * legal.length) | 0], 0, 0);
       return result(worst[(Math.random() * worst.length) | 0], worstScore, opts.depth || 3);
     }
 
@@ -1010,24 +1038,27 @@ function CosmicChessModule() {
         s += (Math.random() * 2 - 1) * opts.noise;
         if (s > bestScore) { bestScore = s; best = m; }
       }
+      if (bestScore === -INF) { const q = quickPick(pos, legal, 0); return result(q.best, q.score, 0); }
       return result(best, Math.round(bestScore), opts.depth || 1);
     }
 
     // Strong bots: iterative deepening until time runs out.
     const it = iterate(pos, Math.min(opts.depth || 64, MAX_PLY - 10), (opts.timeMs || 1000) * 0.5, start);
-    const best = it.best && legal.includes(it.best) ? it.best : legal[0];
-    return result(best, it.score, it.depth);
+    if (it.best && legal.includes(it.best)) return result(it.best, it.score, it.depth);
+    const q = quickPick(pos, legal, 0);
+    return result(q.best, q.score, 0);
   }
 
   // Search for a score (side to move's view) and best move, optionally skipping one root move.
   function searchScore(pos, timeMs, maxDepth, exclude) {
     S.nodes = 0; S.stop = false; S.exclude = exclude || 0;
+    setLimits(pos);
     const start = Date.now();
     S.deadline = start + timeMs;
     for (const k of killers) { k[0] = 0; k[1] = 0; }
     const it = iterate(pos, Math.min(maxDepth, MAX_PLY - 10), timeMs, start);
     S.exclude = 0;
-    return { best: it.best, score: it.best ? it.score : -INF };
+    return it.best ? { best: it.best, score: it.score } : quickPick(pos, pos.legalMoves(), exclude || 0);
   }
 
   /**

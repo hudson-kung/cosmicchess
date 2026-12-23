@@ -53,6 +53,10 @@
           <div class="pname" id="bottomName">You</div>
           <div class="captured" id="bottomCaptured"></div>
         </div>
+        <div class="board-tools" id="boardTools">
+          <button id="editBoardBtn" class="small" title="Set up your own starting position">✏️ Edit board</button>
+          <button id="defaultBoardBtn" class="small" title="Put the normal chess starting position back">↺ Return to default</button>
+        </div>
       </div>
     </section>
 
@@ -100,7 +104,33 @@
         <button id="newGameBtn" class="primary">New game</button>
       </div>
 
-      <div class="card grow">
+      <div class="card" id="editCard" hidden>
+        <h2>Edit the board</h2>
+        <div class="seg" id="editTools">
+          <button type="button" data-tool="move">✋ Move</button>
+          <button type="button" data-tool="erase">🧽 Erase</button>
+        </div>
+        <h3>White pieces</h3>
+        <div class="palette" id="paletteW"></div>
+        <h3>Black pieces</h3>
+        <div class="palette" id="paletteB"></div>
+        <div class="edit-msg" id="editMsg" aria-live="polite"></div>
+        <h3>Who moves first</h3>
+        <div class="seg" id="firstSeg">
+          <button type="button" data-side="0">♔ White</button>
+          <button type="button" data-side="1">♚ Black</button>
+        </div>
+        <div class="edit-row">
+          <button type="button" id="editClear" title="Remove everything except the two kings">Clear board</button>
+          <button type="button" id="editDefault" title="Put the normal chess starting position back">↺ Return to default</button>
+        </div>
+        <div class="edit-row">
+          <button type="button" id="editCancel">Cancel</button>
+          <button type="button" id="editDone" class="primary">Done</button>
+        </div>
+      </div>
+
+      <div class="card grow" id="playCard">
         <div class="status" id="status">Pick a bot and press New game.</div>
         <button id="nextBtn" class="primary next-btn" hidden>Next ▶</button>
         <div class="coach" id="coach"></div>
