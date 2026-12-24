@@ -1093,13 +1093,13 @@ function CosmicChessModule() {
     for (const k of killers) { k[0] = 0; k[1] = 0; }
     const it = iterate(pos, Math.min(maxDepth, MAX_PLY - 10), timeMs, start);
     S.exclude = 0;
-    return it.best ? { best: it.best, score: it.score } : quickPick(pos, pos.legalMoves(), exclude || 0);
+    return it.best ? { best: it.best, score: it.score, depth: it.depth } : quickPick(pos, pos.legalMoves(), exclude || 0);
   }
 
   /**
    * Analyse a position for move classification.
-   * Returns { score, best, second, legalCount }: score of the best move and of the second-best move,
-   * both from the side to move's point of view (centipawns; ±(MATE - n) for mates).
+   * Returns { score, best, second, alt, legalCount }: score of the best move and of the second-best move
+   * (alt), both from the side to move's point of view (centipawns; ±(MATE - n) for mates).
    */
   function analyze(pos, opts) {
     opts = opts || {};
@@ -1110,18 +1110,298 @@ function CosmicChessModule() {
     }
     const depth = opts.depth || 14;
     const a = searchScore(pos, opts.timeMs || 400, depth, 0);
-    let second = null;
+    let second = null, alt = null;
     if (legal.length > 1 && a.best) {
       const b = searchScore(pos, opts.secondMs || 220, depth, a.best);
-      if (b.best) second = b.score;
+      if (b.best) { second = b.score; alt = toUci(b.best); }
     }
-    return { score: a.score, best: a.best ? toUci(a.best) : null, second, legalCount: legal.length };
+    return { score: a.score, best: a.best ? toUci(a.best) : null, second, alt, legalCount: legal.length };
   }
 
-  const isBookMove = (line, uci) => !!(BOOK[line] && BOOK[line].includes(uci));
+  /**
+   * A closer look at a move that was played next to another one (usually the best). Both get the same
+   * search to the same depth, so the difference between them is real and not down to timing.
+   * Returns { played, other }: their scores from the side to move's point of view.
+   */
+  function compare(pos, played, other, timeMs) {
+    const after = (uci, ms, depth) => {
+      pos.makeMove(pos.moveFromUci(uci));
+      const over = !pos.legalMoves().length || pos.insufficientMaterial() || pos.halfmove >= 100 || pos.isRepetition(2);
+      const r = over ? analyze(pos) : searchScore(pos, ms, depth, 0);
+      pos.undoMove();
+      return { score: -r.score, depth: !over && Math.abs(r.score) < MATE_BOUND && r.depth || 20 };
+    };
+    const a = after(played, timeMs, 20), b = after(other, timeMs * 2, a.depth);
+    return { played: a.score, other: b.score };
+  }
+
+  // What a move gives away: the most the opponent can win by capturing a piece (not a pawn) next,
+  // less whatever the move itself took. `at` is the square of that piece.
+  function givesUp(pos, m) {
+    const took = moveFlags(m) & F_EP ? PAWN : typeOf(pos.board[moveTo(m)]), promo = movePromo(m);
+    const gain = VICTIM[took] + (promo ? VAL[promo] - VAL[PAWN] : 0);
+    let most = 0, at = -1;
+    pos.makeMove(m);
+    for (const r of pos.legalMoves()) {
+      const t = typeOf(pos.board[moveTo(r)]);
+      if (t === 0 || t === PAWN || t === KING) continue;
+      const v = see(pos, r);
+      if (v > most) { most = v; at = moveTo(r); }
+    }
+    pos.undoMove();
+    return { net: most - gain, at };
+  }
+
+  /**
+   * Material offered by a sacrifice, or 0 if the move isn't one. Either the piece that moves is offered
+   * (the exchange or a piece for two pawns, at least), or another piece is left to be taken (a whole piece or more). A piece that
+   * was lost whatever you played is not a sacrifice.
+   */
+  function sacrifice(pos, m) {
+    const { net, at } = givesUp(pos, m), least = at === moveTo(m) ? 115 : 300;
+    if (net < least) return 0;
+    const legal = pos.legalMoves();
+    return legal.length > 150 || legal.some(o => o !== m && givesUp(pos, o).net <= net - least) ? net : 0;
+  }
+
+  // Well-known openings and gambits, for marking book moves (the bots only use BOOK above).
+  // They are matched by position, so reaching one by another order of moves counts too.
+  const OPENINGS = `
+    e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4 g8f6 e1g1 f8e7 f1e1 b7b5 a4b3 d7d6 c2c3 e8g8 h2h3
+    e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5c6 d7c6 e1g1
+    e2e4 e7e5 g1f3 b8c6 f1b5 g8f6 e1g1 f6e4 d2d4 e4d6 b5c6 d7c6 d4e5 d6f5 d1d8 e8d8
+    e2e4 e7e5 g1f3 b8c6 f1b5 g8f6 d2d3 f8c5
+    e2e4 e7e5 g1f3 b8c6 f1b5 d7d6 d2d4
+    e2e4 e7e5 g1f3 b8c6 f1b5 f8c5 c2c3
+    e2e4 e7e5 g1f3 b8c6 f1b5 f7f5 b1c3
+    e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 c2c3 g8f6 d2d4 e5d4 c3d4 c5b4
+    e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 c2c3 g8f6 d2d3 d7d6 e1g1
+    e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 b2b4 c5b4 c2c3 b4a5 d2d4
+    e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 e1g1 g8f6 d2d3
+    e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 d2d3 g8f6
+    e2e4 e7e5 g1f3 b8c6 f1c4 g8f6 f3g5 d7d5 e4d5 c6a5 c4b5 c7c6 d5c6 b7c6
+    e2e4 e7e5 g1f3 b8c6 f1c4 g8f6 d2d3 f8e7 e1g1 e8g8
+    e2e4 e7e5 g1f3 b8c6 f1c4 g8f6 d2d3 f8c5
+    e2e4 e7e5 g1f3 b8c6 f1c4 g8f6 d2d4 e5d4 e1g1
+    e2e4 e7e5 g1f3 b8c6 f1c4 f8e7 d2d4
+    e2e4 e7e5 g1f3 b8c6 d2d4 e5d4 f3d4 g8f6 b1c3 f8b4 d4c6 b7c6 f1d3
+    e2e4 e7e5 g1f3 b8c6 d2d4 e5d4 f3d4 g8f6 d4c6 b7c6 e4e5 d8e7
+    e2e4 e7e5 g1f3 b8c6 d2d4 e5d4 f3d4 f8c5 c1e3 d8f6 c2c3
+    e2e4 e7e5 g1f3 b8c6 d2d4 e5d4 f1c4 g8f6
+    e2e4 e7e5 g1f3 b8c6 d2d4 e5d4 c2c3
+    e2e4 e7e5 g1f3 b8c6 b1c3 g8f6 f1b5 f8b4
+    e2e4 e7e5 g1f3 b8c6 b1c3 g8f6 d2d4 e5d4
+    e2e4 e7e5 g1f3 b8c6 c2c3 g8f6 d2d4
+    e2e4 e7e5 g1f3 g8f6 f3e5 d7d6 e5f3 f6e4 d2d4 d6d5 f1d3
+    e2e4 e7e5 g1f3 g8f6 f3e5 b8c6
+    e2e4 e7e5 g1f3 g8f6 d2d4 f6e4 f1d3 d7d5 f3e5
+    e2e4 e7e5 g1f3 g8f6 b1c3 b8c6
+    e2e4 e7e5 g1f3 d7d6 d2d4 e5d4 f3d4 g8f6 b1c3
+    e2e4 e7e5 g1f3 d7d6 d2d4 g8f6 b1c3 b8d7 f1c4
+    e2e4 e7e5 g1f3 d7d6 f1c4
+    e2e4 e7e5 f1c4 g8f6 d2d3 c7c6
+    e2e4 e7e5 f1c4 b8c6 g1f3
+    e2e4 e7e5 f1c4 f8c5 g1f3
+    e2e4 e7e5 b1c3 g8f6 f2f4 d7d5 f4e5 f6e4
+    e2e4 e7e5 b1c3 g8f6 f1c4 b8c6
+    e2e4 e7e5 b1c3 b8c6 f1c4
+    e2e4 e7e5 b1c3 b8c6 f2f4
+    e2e4 e7e5 f2f4 e5f4 g1f3 g7g5 h2h4 g5g4 f3e5
+    e2e4 e7e5 f2f4 e5f4 g1f3 d7d6
+    e2e4 e7e5 f2f4 e5f4 g1f3 d7d5 e4d5 g8f6
+    e2e4 e7e5 f2f4 e5f4 g1f3 g8f6
+    e2e4 e7e5 f2f4 e5f4 f1c4
+    e2e4 e7e5 f2f4 f8c5 g1f3 d7d6
+    e2e4 e7e5 f2f4 d7d5 e4d5 e5e4
+    e2e4 e7e5 d2d4 e5d4 d1d4 b8c6 d4e3
+    e2e4 e7e5 d2d4 e5d4 c2c3 d4c3 f1c4
+    e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 a7a6 c1g5 e7e6 f2f4
+    e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 a7a6 c1e3 e7e5 d4b3
+    e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 a7a6 f1e2 e7e5
+    e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 a7a6 f1c4 e7e6
+    e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 g7g6 c1e3 f8g7 f2f3 e8g8 d1d2 b8c6
+    e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 b8c6 c1g5 e7e6
+    e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 e7e6
+    e2e4 c7c5 g1f3 d7d6 f1b5 c8d7
+    e2e4 c7c5 g1f3 b8c6 d2d4 c5d4 f3d4 g8f6 b1c3 e7e5 d4b5 d7d6
+    e2e4 c7c5 g1f3 b8c6 d2d4 c5d4 f3d4 g7g6 b1c3 f8g7 c1e3
+    e2e4 c7c5 g1f3 b8c6 d2d4 c5d4 f3d4 e7e6 b1c3 d8c7
+    e2e4 c7c5 g1f3 b8c6 f1b5 g7g6 e1g1 f8g7
+    e2e4 c7c5 g1f3 b8c6 f1b5 e7e6
+    e2e4 c7c5 g1f3 e7e6 d2d4 c5d4 f3d4 a7a6 f1d3
+    e2e4 c7c5 g1f3 e7e6 d2d4 c5d4 f3d4 b8c6 b1c3
+    e2e4 c7c5 g1f3 e7e6 d2d4 c5d4 f3d4 g8f6 b1c3 d7d6
+    e2e4 c7c5 g1f3 g7g6 d2d4 c5d4 f3d4
+    e2e4 c7c5 b1c3 b8c6 g2g3 g7g6 f1g2 f8g7 d2d3 d7d6
+    e2e4 c7c5 b1c3 b8c6 f2f4 g7g6 g1f3 f8g7
+    e2e4 c7c5 c2c3 d7d5 e4d5 d8d5 d2d4 g8f6
+    e2e4 c7c5 c2c3 g8f6 e4e5 f6d5 d2d4 c5d4
+    e2e4 c7c5 d2d4 c5d4 c2c3 d4c3 b1c3 b8c6 g1f3
+    e2e4 e7e6 d2d4 d7d5 b1c3 f8b4 e4e5 c7c5 a2a3 b4c3 b2c3 g8e7
+    e2e4 e7e6 d2d4 d7d5 b1c3 g8f6 c1g5 f8e7 e4e5 f6d7
+    e2e4 e7e6 d2d4 d7d5 b1c3 g8f6 e4e5 f6d7 f2f4 c7c5
+    e2e4 e7e6 d2d4 d7d5 b1c3 d5e4 c3e4 b8d7
+    e2e4 e7e6 d2d4 d7d5 b1d2 g8f6 e4e5 f6d7
+    e2e4 e7e6 d2d4 d7d5 b1d2 c7c5 e4d5
+    e2e4 e7e6 d2d4 d7d5 e4e5 c7c5 c2c3 b8c6 g1f3 d8b6
+    e2e4 e7e6 d2d4 d7d5 e4d5 e6d5 g1f3 g8f6
+    e2e4 c7c6 d2d4 d7d5 b1c3 d5e4 c3e4 c8f5 e4g3 f5g6 h2h4 h7h6
+    e2e4 c7c6 d2d4 d7d5 b1c3 d5e4 c3e4 b8d7
+    e2e4 c7c6 d2d4 d7d5 b1d2 d5e4 d2e4
+    e2e4 c7c6 d2d4 d7d5 e4e5 c8f5 g1f3 e7e6 f1e2
+    e2e4 c7c6 d2d4 d7d5 e4e5 c6c5
+    e2e4 c7c6 d2d4 d7d5 e4d5 c6d5 c2c4 g8f6 b1c3
+    e2e4 c7c6 d2d4 d7d5 e4d5 c6d5 f1d3 b8c6
+    e2e4 c7c6 b1c3 d7d5 g1f3 c8g4
+    e2e4 c7c6 g1f3 d7d5 b1c3
+    e2e4 d7d5 e4d5 d8d5 b1c3 d5a5 d2d4 g8f6 g1f3
+    e2e4 d7d5 e4d5 d8d5 b1c3 d5d6 d2d4
+    e2e4 d7d5 e4d5 d8d5 b1c3 d5d8 d2d4
+    e2e4 d7d5 e4d5 g8f6 d2d4 f6d5
+    e2e4 g8f6 e4e5 f6d5 d2d4 d7d6 g1f3 c8g4
+    e2e4 g8f6 e4e5 f6d5 d2d4 d7d6 c2c4 d5b6
+    e2e4 d7d6 d2d4 g8f6 b1c3 g7g6 f2f4 f8g7 g1f3
+    e2e4 d7d6 d2d4 g8f6 b1c3 g7g6 g1f3 f8g7 f1e2 e8g8
+    e2e4 g7g6 d2d4 f8g7 b1c3 d7d6
+    e2e4 b8c6 d2d4 d7d5
+    e2e4 b7b6 d2d4 c8b7 f1d3
+    d2d4 d7d5 c2c4 e7e6 b1c3 g8f6 c1g5 f8e7 e2e3 e8g8 g1f3
+    d2d4 d7d5 c2c4 e7e6 b1c3 g8f6 c4d5 e6d5 c1g5 c7c6
+    d2d4 d7d5 c2c4 e7e6 b1c3 g8f6 g1f3 f8e7 c1f4
+    d2d4 d7d5 c2c4 e7e6 b1c3 c7c5 c4d5 e6d5 g1f3 b8c6 g2g3
+    d2d4 d7d5 c2c4 e7e6 b1c3 c7c6
+    d2d4 d7d5 c2c4 e7e6 g1f3 g8f6 g2g3 f8e7 f1g2 e8g8 e1g1
+    d2d4 d7d5 c2c4 c7c6 g1f3 g8f6 b1c3 d5c4 a2a4 c8f5
+    d2d4 d7d5 c2c4 c7c6 g1f3 g8f6 b1c3 e7e6 e2e3 b8d7 f1d3
+    d2d4 d7d5 c2c4 c7c6 g1f3 g8f6 b1c3 e7e6 c1g5
+    d2d4 d7d5 c2c4 c7c6 g1f3 g8f6 e2e3
+    d2d4 d7d5 c2c4 c7c6 b1c3 g8f6
+    d2d4 d7d5 c2c4 c7c6 c4d5 c6d5 b1c3
+    d2d4 d7d5 c2c4 d5c4 g1f3 g8f6 e2e3 e7e6 f1c4 c7c5 e1g1 a7a6
+    d2d4 d7d5 c2c4 d5c4 e2e4 e7e5
+    d2d4 d7d5 c2c4 d5c4 e2e3
+    d2d4 d7d5 c2c4 e7e5 d4e5 d5d4
+    d2d4 d7d5 c2c4 b8c6
+    d2d4 d7d5 g1f3 g8f6 c2c4 e7e6
+    d2d4 d7d5 g1f3 g8f6 c1f4 c7c5 e2e3 b8c6 c2c3
+    d2d4 d7d5 g1f3 g8f6 e2e3 e7e6 f1d3 c7c5
+    d2d4 d7d5 g1f3 e7e6
+    d2d4 d7d5 g1f3 c7c5
+    d2d4 d7d5 c1f4 g8f6 e2e3 c7c5 c2c3
+    d2d4 d7d5 c1f4 g8f6 g1f3
+    d2d4 d7d5 c1f4 c7c5 e2e3
+    d2d4 d7d5 b1c3 g8f6 c1f4
+    d2d4 d7d5 b1c3 g8f6 c1g5
+    d2d4 d7d5 e2e4 d5e4 b1c3 g8f6 f2f3
+    d2d4 d7d5 e2e3 g8f6 f1d3
+    d2d4 g8f6 c2c4 e7e6 b1c3 f8b4 d1c2 e8g8 a2a3 b4c3 c2c3
+    d2d4 g8f6 c2c4 e7e6 b1c3 f8b4 e2e3 e8g8 f1d3 d7d5 g1f3 c7c5
+    d2d4 g8f6 c2c4 e7e6 b1c3 f8b4 g1f3
+    d2d4 g8f6 c2c4 e7e6 b1c3 f8b4 a2a3 b4c3
+    d2d4 g8f6 c2c4 e7e6 b1c3 f8b4 c1g5
+    d2d4 g8f6 c2c4 e7e6 g1f3 b7b6 g2g3 c8b7 f1g2 f8e7 e1g1
+    d2d4 g8f6 c2c4 e7e6 g1f3 b7b6 g2g3 c8a6
+    d2d4 g8f6 c2c4 e7e6 g1f3 f8b4 c1d2
+    d2d4 g8f6 c2c4 e7e6 g1f3 d7d5 g2g3
+    d2d4 g8f6 c2c4 e7e6 g2g3 d7d5 f1g2
+    d2d4 g8f6 c2c4 g7g6 b1c3 f8g7 e2e4 d7d6 g1f3 e8g8 f1e2 e7e5 e1g1 b8c6
+    d2d4 g8f6 c2c4 g7g6 b1c3 f8g7 e2e4 d7d6 f2f3 e8g8 c1e3
+    d2d4 g8f6 c2c4 g7g6 b1c3 d7d5 c4d5 f6d5 e2e4 d5c3 b2c3 f8g7
+    d2d4 g8f6 c2c4 g7g6 b1c3 d7d5 g1f3 f8g7
+    d2d4 g8f6 c2c4 g7g6 g1f3 f8g7 g2g3 e8g8
+    d2d4 g8f6 c2c4 g7g6 g2g3 f8g7 f1g2
+    d2d4 g8f6 c2c4 c7c5 d4d5 e7e6 b1c3 e6d5 c4d5 d7d6
+    d2d4 g8f6 c2c4 c7c5 d4d5 b7b5 c4b5 a7a6
+    d2d4 g8f6 c2c4 e7e5 d4e5 f6g4
+    d2d4 g8f6 c2c4 d7d6
+    d2d4 g8f6 c2c4 c7c6
+    d2d4 g8f6 g1f3 g7g6 c1f4 f8g7 e2e3
+    d2d4 g8f6 g1f3 g7g6 c2c4 f8g7
+    d2d4 g8f6 g1f3 g7g6 g2g3 f8g7
+    d2d4 g8f6 g1f3 e7e6 c1g5
+    d2d4 g8f6 g1f3 e7e6 c1f4
+    d2d4 g8f6 g1f3 e7e6 e2e3
+    d2d4 g8f6 g1f3 d7d5
+    d2d4 g8f6 c1f4 g7g6 e2e3 f8g7
+    d2d4 g8f6 c1f4 e7e6 e2e3
+    d2d4 g8f6 c1g5 f6e4 g5f4
+    d2d4 g8f6 c1g5 e7e6 e2e4
+    d2d4 g8f6 c1g5 d7d5
+    d2d4 g8f6 b1c3 d7d5
+    d2d4 f7f5 c2c4 g8f6 g2g3 e7e6 f1g2
+    d2d4 f7f5 g2g3 g8f6 f1g2
+    d2d4 f7f5 g1f3 g8f6
+    d2d4 e7e6 c2c4 f7f5
+    d2d4 e7e6 c2c4 g8f6
+    d2d4 e7e6 e2e4 d7d5
+    d2d4 e7e6 g1f3 g8f6
+    d2d4 d7d6 e2e4 g8f6
+    d2d4 d7d6 g1f3 g8f6
+    d2d4 g7g6 c2c4 f8g7
+    d2d4 g7g6 e2e4 f8g7
+    d2d4 c7c5 d4d5
+    d2d4 c7c6 e2e4 d7d5
+    d2d4 c7c6 c2c4 d7d5
+    c2c4 e7e5 b1c3 g8f6 g1f3 b8c6 g2g3
+    c2c4 e7e5 g2g3 g8f6 f1g2 d7d5 c4d5 f6d5
+    c2c4 e7e5 b1c3 b8c6
+    c2c4 e7e5 b1c3 f8b4
+    c2c4 g8f6 b1c3 e7e5
+    c2c4 g8f6 b1c3 e7e6 e2e4
+    c2c4 g8f6 b1c3 g7g6 e2e4
+    c2c4 g8f6 g1f3 g7g6
+    c2c4 g8f6 g2g3
+    c2c4 c7c5 g1f3 g8f6 b1c3 b8c6
+    c2c4 c7c5 b1c3 b8c6 g2g3 g7g6 f1g2 f8g7
+    c2c4 e7e6 g1f3 d7d5
+    c2c4 e7e6 b1c3 d7d5 d2d4
+    c2c4 c7c6 e2e4 d7d5
+    c2c4 c7c6 d2d4 d7d5
+    c2c4 g7g6 d2d4
+    g1f3 d7d5 g2g3 g8f6 f1g2 e7e6 e1g1 f8e7 d2d3
+    g1f3 d7d5 g2g3 g8f6 f1g2 c7c6 e1g1 c8g4
+    g1f3 d7d5 g2g3 g8f6 f1g2 g7g6
+    g1f3 d7d5 c2c4 e7e6 g2g3
+    g1f3 d7d5 c2c4 d5d4
+    g1f3 d7d5 c2c4 c7c6
+    g1f3 d7d5 d2d4 g8f6
+    g1f3 g8f6 c2c4 g7g6 b1c3 f8g7
+    g1f3 g8f6 c2c4 e7e6
+    g1f3 g8f6 c2c4 c7c5
+    g1f3 g8f6 g2g3 g7g6 f1g2 f8g7 e1g1 e8g8
+    g1f3 g8f6 g2g3 d7d5
+    g1f3 g8f6 d2d4 d7d5
+    g1f3 c7c5 c2c4
+    g1f3 c7c5 e2e4
+    g1f3 g7g6
+    f2f4 d7d5 g1f3 g8f6
+    f2f4 e7e5 f4e5 d7d6 e5d6 f8d6
+    b2b3 e7e5 c1b2 b8c6 e2e3
+    b2b3 d7d5 c1b2
+    g2g3 d7d5 f1g2 g8f6
+    g2g3 e7e5 f1g2
+    b1c3 d7d5 e2e4
+    b2b4 e7e5 c1b2
+    b2b4 d7d5 c1b2`;
+  let known = null;
+  const placeKey = pos => pos.fen().split(' ', 3).join(' ');
+  function isBookMove(line, uci) {
+    const moves = line ? line.split(' ') : [];
+    if (moves.length > 20) return false;
+    const play = (list, each) => {
+      const pos = new Position(START_FEN);
+      for (const u of list) { pos.makeMove(pos.moveFromUci(u)); if (each) each(pos); }
+      return pos;
+    };
+    if (!known) {
+      known = new Set();
+      for (const l of OPENINGS.trim().split(/\s*\n\s*/)) play(l.split(' '), pos => known.add(placeKey(pos)));
+    }
+    return known.has(placeKey(play(moves.concat(uci))));
+  }
 
   return {
-    MATE_BOUND, VAL, VICTIM, analyze, isBookMove, see,
+    MATE_BOUND, VAL, VICTIM, analyze, compare, sacrifice, isBookMove, see,
     WHITE, BLACK, PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING, F_CAP, F_EP, F_CASTLE,
     START_FEN, Position, think, perft, evaluate, clearTT, toUci, sqName, sqFromName,
     moveFrom, moveTo, movePromo, moveFlags, colorOf, typeOf,
@@ -1142,6 +1422,10 @@ function cosmicWorkerMain(C) {
       }
       if (d.type === 'analyze') {
         self.postMessage({ id: d.id, result: C.analyze(pos, d.opts) });
+        return;
+      }
+      if (d.type === 'compare') {
+        self.postMessage({ id: d.id, result: C.compare(pos, d.played, d.other, d.timeMs) });
         return;
       }
       const r = C.think(pos, d.opts);

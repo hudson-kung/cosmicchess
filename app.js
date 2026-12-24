@@ -272,6 +272,7 @@
         const pos = new C.Position(msg.startFen);
         for (const u of msg.moves) pos.makeMove(pos.moveFromUci(u));
         if (msg.type === 'analyze') return cb(C.analyze(pos, msg.opts));
+        if (msg.type === 'compare') return cb(C.compare(pos, msg.played, msg.other, msg.timeMs));
         const r = C.think(pos, msg.opts);
         cb(r && { uci: r.uci, score: r.score, depth: r.depth });
       }, 30);
@@ -337,15 +338,25 @@
   }
 
   // Analyse positions one by one in the background; each move is classified once the
-  // positions before and after it are both analysed.
+  // positions before and after it are both analysed, and it has had a second look if it needs one.
   function requestReview() {
     if (G.reviewBusy || !reviewEngine.w || !G.started) return;
     const line = lineUci();
-    let i = 0;
-    while (i <= line.length && G.analysis[i]) i++;
+    let i = 0, look = null;
+    while (i <= line.length && G.analysis[i] && !(i > 0 && !G.marks[i - 1] && (look = secondLook(gameLine(), i - 1)))) i++;
     if (i > line.length) return;
     G.reviewBusy = true;
     const gid = G.gameId, moves = line.slice(0, i), key = moves.join(' ');
+    if (look) {
+      const after = G.analysis[i];
+      reviewEngine.ask(look, r => {
+        G.reviewBusy = false;
+        after.look = r || null;
+        if (gid === G.gameId && G.analysis[i] === after && lineUci().slice(0, i).join(' ') === key) { classify(i - 1); renderReview(); }
+        requestReview();
+      });
+      return;
+    }
     reviewEngine.ask({ type: 'analyze', startFen: G.startFen, moves, opts: REVIEW_OPTS }, r => {
       G.reviewBusy = false;
       if (gid !== G.gameId || lineUci().slice(0, i).join(' ') !== key) { requestReview(); return; }
@@ -367,25 +378,7 @@
     return p;
   }
 
-  function isSacrifice(line, j) {
-    const pos = linePosition(line, j);
-    const m = pos.moveFromUci(line.uci[j]);
-    if (!m || C.movePromo(m)) return 0;
-    const from = C.moveFrom(m), to = C.moveTo(m), mover = pos.side;
-    const t = C.typeOf(pos.board[from]);
-    if (t === PAWN || t === KING) return 0;
-    const capT = C.moveFlags(m) & C.F_EP ? PAWN : C.typeOf(pos.board[to]);
-    pos.makeMove(m);
-    const att = pos.minAttacker(to, mover ^ 1);
-    if (!att) return 0;
-    const defended = pos.isAttacked(to, mover);
-    if (att === KING && defended) return 0;
-    const net = (defended ? C.VAL[t] - C.VAL[att] : C.VAL[t]) - (capT ? C.VICTIM[capT] : 0);
-    return net >= 200 ? net : 0; // material given up, or 0 if this isn't a sacrifice
-  }
-
-  // Material balance (centipawns) for the side making move j, before it moves. A sacrifice
-  // only counts as brilliant when that side wasn't already well ahead.
+  // Material balance (centipawns) for the side making move j, before it moves.
   function materialLead(line, j) {
     const pos = linePosition(line, j);
     let lead = 0;
@@ -403,19 +396,49 @@
     if (mk) G.marks[j] = mk;
   }
 
+  const isBook = (line, j) => line.startFen === C.START_FEN && C.isBookMove(line.uci.slice(0, j).join(' '), line.uci[j]);
+  // Material offered by move j (0 if it isn't a sacrifice), worked out once.
+  function sacrificeOf(line, j) {
+    const B = line.analysis[j + 1];
+    if (B.sac == null) { const pos = linePosition(line, j); B.sac = C.sacrifice(pos, pos.moveFromUci(line.uci[j])); }
+    return B.sac;
+  }
+
+  // The first scores come from separate quick searches, so they can differ by chance. Where that could
+  // change a rating, the move gets a second look: a fair side-by-side search against the best other move.
+  // Returns the request for the engine, or null if the rating is clear without it.
+  function secondLook(line, j) {
+    const A = line.analysis[j], B = line.analysis[j + 1], uci = line.uci[j];
+    if (!A || !B || A.failed || B.failed || B.look !== undefined) return null;
+    const played = -B.score, loss = winProb(A.score) - winProb(played), own = uci === A.best, other = own ? A.alt : A.best;
+    let timeMs = 300;
+    if (!other || A.legalCount === 1 || played > C.MATE_BOUND || loss > 0.45 || isBook(line, j)) timeMs = 0;
+    else if (own) timeMs = loss > 0.04 || winProb(A.score) - winProb(A.second) >= 0.12 ? 300 : 0;
+    else if (loss < 0.25 && sacrificeOf(line, j)) timeMs = 600; // a sacrifice takes longer to pay off
+    if (!timeMs) { B.look = null; return null; }
+    return { type: 'compare', startFen: line.startFen, moves: line.uci.slice(0, j), played: uci, other, timeMs };
+  }
+
   function rateMove(line, j) {
     const A = line.analysis[j], B = line.analysis[j + 1];
-    if (!A || !B || A.failed || B.failed) return null;
-    const uci = line.uci[j];
-    const bestS = A.score;
-    const played = uci === A.best ? bestS : -B.score;
+    if (!A || !B || A.failed || B.failed || secondLook(line, j)) return null;
+    const uci = line.uci[j], own = uci === A.best, look = B.look;
+    let bestS = A.score, played = own ? bestS : -B.score, second = A.second, bestUci = A.best;
+    if (look) {
+      played = look.played;
+      bestS = Math.max(look.other, played, A.score > C.MATE_BOUND ? A.score : -Infinity);
+      second = own || uci === A.alt ? look.other : Math.max(look.other, second);
+      if (own && look.other > played) bestUci = A.alt;
+    }
     const loss = Math.max(0, winProb(bestS) - winProb(played));
-    const isBest = uci === A.best || loss < 0.004;
+    const isBest = loss < (own ? 0.01 : 0.004);
     let cls, sac = 0;
-    const onlyMove = A.second != null && winProb(bestS) - winProb(A.second) >= 0.18;
-    if (line.startFen === C.START_FEN && C.isBookMove(line.uci.slice(0, j).join(' '), uci)) cls = 'book';
+    const onlyMove = second != null && winProb(bestS) - winProb(second) >= 0.18;
+    // Giving something up only counts when you weren't already well ahead, unless it forces mate.
+    const fair = materialLead(line, j) < 300 || (played > C.MATE_BOUND && played >= bestS);
+    if (isBook(line, j)) cls = 'book';
     else if (A.legalCount === 1) cls = 'forced';
-    else if (loss <= 0.02 && winProb(played) >= 0.5 && materialLead(line, j) < 300 && (sac = isSacrifice(line, j))) cls = 'brilliant';
+    else if (loss <= 0.04 && winProb(played) >= 0.45 && fair && (sac = sacrificeOf(line, j))) cls = 'brilliant';
     else if (isBest && onlyMove && winProb(bestS) >= 0.35 && !isRecapture(line, j)) cls = 'great';
     else if (isBest) cls = 'best';
     else if (loss <= 0.02) cls = 'excellent';
@@ -431,8 +454,8 @@
     else if (cls === 'blunder' && (loss >= 0.4 || (played < -C.MATE_BOUND && bestS > -C.MATE_BOUND) ||
       (bestS > C.MATE_BOUND && winProb(played) < 0.8))) extra = 'catastrophe';
     let bestSan = null;
-    if (A.best && !isBest) {
-      const p = linePosition(line, j), bm = p.moveFromUci(A.best);
+    if (bestUci && !isBest) {
+      const p = linePosition(line, j), bm = p.moveFromUci(bestUci);
       if (bm) bestSan = p.san(bm);
     }
     return { cls, extra, loss, bestSan, at: Date.now() };
@@ -1836,22 +1859,41 @@
   function rateGame(res, signal, onProgress) {
     const uci = res.moves.map(m => m.uci), out = knownRatings(res), todo = [];
     for (let i = 0; i <= uci.length; i++) if (!out[i]) todo.push(i);
-    const total = uci.length + 1;
-    if (!todo.length) return Promise.resolve(out);
+    const total = uci.length + 1, line = { startFen: res.fen, uci, san: res.moves.map(m => m.san), analysis: out };
+    // Second round: the moves that need a closer look, once every position has its first scores.
+    let looks = null, looked = 0;
+    const findLooks = () => { looks = uci.map((u, j) => ({ j, job: secondLook(line, j) })).filter(l => l.job); looked = looks.length; };
+    if (!todo.length) { findLooks(); if (!looks.length) return Promise.resolve(out); }
     return new Promise((ok, bad) => {
-      const pool = Array.from({ length: Math.min(RATERS, todo.length) }, makeEngine);
+      const pool = Array.from({ length: Math.min(RATERS, todo.length || looks.length) }, makeEngine);
       let busy = 0;
       const stop = () => pool.forEach(e => e.stop());
       signal.addEventListener('abort', () => { stop(); bad(new DOMException('Cancelled', 'AbortError')); }, { once: true });
       const next = eng => {
         if (signal.aborted) return;
-        if (!todo.length) { if (!busy) { stop(); ok(out); } return; }
+        if (!todo.length) {
+          if (!looks) {
+            if (busy) return;
+            findLooks();
+            if (looks.length) { pool.forEach(next); return; }
+          }
+          const l = looks.shift();
+          if (!l) { if (!busy) { stop(); ok(out); } return; }
+          busy++;
+          eng.ask(l.job, r => {
+            busy--;
+            out[l.j + 1].look = r || null;
+            onProgress(0.75 + 0.25 * (looked - looks.length - busy) / looked, total, total);
+            next(eng);
+          });
+          return;
+        }
         const i = todo.shift();
         busy++;
         eng.ask({ type: 'analyze', startFen: res.fen, moves: uci.slice(0, i), opts: REVIEW_OPTS }, r => {
           busy--;
           out[i] = r || { failed: true };
-          onProgress((total - todo.length - busy) / total, total - todo.length - busy, total);
+          onProgress(0.75 * (total - todo.length - busy) / total, total - todo.length - busy, total);
           next(eng);
         });
       };
