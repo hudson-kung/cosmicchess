@@ -6,7 +6,7 @@
   --muted: #9aa0c8;
   --accent: #8b7bff;
   --accent-2: #4fd1c5;
-  /* Board and piece colours (--light, --dark, --pc-…) are set by the board style in app.js */
+  /* Board colours (--light, --dark, …) are set by the board style in app.js */
   --board-size: max(300px, min(calc(100vh - 176px), calc(100vw - 540px)));
 }
 
@@ -94,7 +94,10 @@ body.no-marks .board-badge, body.no-marks .moves .badge, body.no-marks .coach, b
 .pname small { color: var(--muted); font-weight: 500; margin-left: 6px; }
 .captured { font-size: 18px; line-height: 20px; height: 20px; color: var(--muted); white-space: nowrap; display: flex; align-items: center; }
 .captured .pc { width: 21px; height: 21px; margin-right: -7px; flex: none; }
-.captured .pc-b { filter: drop-shadow(0 0 1.2px rgba(220, 210, 255, 0.85)); }
+/* Black pieces are lighter on the dark panels, so they can be told apart */
+.captured .pc-b .pc-fill, .palette .pc-b .pc-fill { fill: #97928f; }
+.captured .pc-b .pc-shade, .palette .pc-b .pc-shade { fill: #6d6966; }
+.captured .pc-b .pc-edge, .palette .pc-b .pc-edge { fill: #1c1a19; stroke: #1c1a19; stroke-width: 7; }
 .captured .pc + :not(.pc) { margin-left: 12px; }
 .captured .adv { font-size: 12px; letter-spacing: 0; margin-left: 6px; color: var(--accent-2); font-weight: 700; }
 
@@ -168,16 +171,6 @@ body.no-marks .board-badge, body.no-marks .moves .badge, body.no-marks .coach, b
 
 /* SVG piece set */
 .pc { display: block; overflow: visible; }
-.pc .pc-fill { stroke-width: 2.6; stroke-linejoin: round; }
-.pc .pc-line, .pc .pc-shine { fill: none; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
-.pc-w .pc-fill { fill: url(#pcGradW); stroke: var(--pc-w-stroke); }
-.pc-w .pc-line { stroke: var(--pc-w-line); }
-.pc-w .pc-detail { fill: var(--pc-w-detail); }
-.pc-w .pc-shine { stroke: var(--pc-w-shine); }
-.pc-b .pc-fill { fill: url(#pcGradB); stroke: var(--pc-b-stroke); }
-.pc-b .pc-line { stroke: var(--pc-b-line); }
-.pc-b .pc-detail { fill: var(--pc-b-detail); }
-.pc-b .pc-shine { stroke: var(--pc-b-shine); }
 .piece.dragging { transition: none; z-index: 12; transform: scale(1.12); filter: drop-shadow(0 8px 10px rgba(0, 0, 0, 0.45)); }
 .piece.lifted { opacity: 0.35; }
 
@@ -466,8 +459,6 @@ button.small { padding: 6px 10px; font-size: 13px; }
 .mini i { aspect-ratio: 1; display: grid; place-items: center; background: var(--light); }
 .mini i:nth-child(4n + 2), .mini i:nth-child(4n + 3) { background: var(--dark); }
 .mini .pc { width: 86%; height: 86%; }
-.mini .pc-w .pc-fill { fill: var(--pc-w2); }
-.mini .pc-b .pc-fill { fill: var(--pc-b2); }
 
 @media (max-width: 1000px) {
   .topbar, .top-actions { flex-wrap: wrap; }

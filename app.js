@@ -72,103 +72,84 @@
   }
 
   const HINT_OPTS = { depth: 7, timeMs: 900 };
-  // ---- Piece artwork: hand-made SVG pieces (100x100 box), shaded with gradients ----
-  const BASE = '<path class="pc-fill" d="M22 91h56a5 5 0 0 0 5-5v-1a5 5 0 0 0-5-5H22a5 5 0 0 0-5 5v1a5 5 0 0 0 5 5z"/>';
-  const SMALL_BASE = '<path class="pc-fill" d="M27 91h46a5 5 0 0 0 5-5v-1a5 5 0 0 0-5-5H27a5 5 0 0 0-5 5v1a5 5 0 0 0 5 5z"/>';
-  const PIECE_ART = [
-    '',
+  // ---- Piece artwork: hand-made SVG pieces (100x100 box) ----
+  // Each is a few solid shapes that merge into one outline, with `over` drawn on top: shadows under a rim (pc-shade), cuts and eyes (pc-cut).
+  const FOOT = '<path d="M28 75h44c6 2 9 6 9 11v2a3.5 3.5 0 0 1-3.5 3.5h-55A3.5 3.5 0 0 1 19 88v-2c0-5 3-9 9-11z"/>';
+  const FOOT_SHADE = '<path class="pc-shade" d="M19.6 84h60.8c.4 1 .6 1.6.6 2.4V88a3.5 3.5 0 0 1-3.5 3.5h-55A3.5 3.5 0 0 1 19 88v-1.6c0-.8.2-1.4.6-2.4z"/>';
+  const rim = (x, y, w, h) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}"/>`;
+  const PIECE_SHAPES = [
+    null,
     // pawn
-    SMALL_BASE +
-    '<path class="pc-fill" d="M31 80C34 69 40 62 42 55h16c2 7 8 14 11 25z"/>' +
-    '<ellipse class="pc-fill" cx="50" cy="54" rx="14" ry="4.5"/>' +
-    '<circle class="pc-fill" cx="50" cy="38" r="13.5"/>' +
-    '<path class="pc-shine" d="M43 33a8 8 0 0 1 6-6"/>',
+    { solid: '<path d="M42 50C42 62 37 69 28 77H72C63 69 58 62 58 50z"/>' + FOOT + rim(33, 46, 34, 8.5) + '<circle cx="50" cy="33" r="15.5"/>',
+      over: '<path class="pc-shade" d="M42 54.5h16c.1 2 .4 3.6.8 5.2-5 1.8-12.6 1.8-17.6 0 .4-1.6.7-3.2.8-5.2z"/>' + FOOT_SHADE },
     // knight
-    BASE +
-    '<path class="pc-fill" d="M71 80C73 63 73 47 66 34C60 22 51 17 43 17L39 9L34 18C27 22 23 30 21 39L15 49C13 53 16 58 21 57L30 54C35 53 39 51 43 47C42 59 36 67 30 80z"/>' +
-    '<path class="pc-line" d="M44 24C55 26 63 36 65 50"/>' +
-    '<path class="pc-line" d="M21 51l4-1"/>' +
-    '<circle class="pc-detail" cx="34" cy="32" r="3"/>',
+    { solid: FOOT + '<path d="M31 77C31 65 49 61 50 47C45 51 39 51 34 53C31 59 24 61 19 57C14 53 15 47 18.5 42C22 36 23 31 28 25.5C29 20 30 15 31 9.5C37 11 42 14.5 45 18.5C65 20 78 36 77 60C76.8 67 76 72 74 77z"/>',
+      over: '<path class="pc-shade" d="M45 18.5C65 20 78 36 77 60C76.8 67 76 72 74 75H63C70 56 66 32 45 18.5z"/>' + FOOT_SHADE +
+        '<circle class="pc-cut" cx="36.5" cy="32.5" r="3.4"/><circle class="pc-cut" cx="22" cy="50" r="1.9"/>' },
     // bishop
-    BASE +
-    '<path class="pc-fill" d="M33 80C36 70 42 65 43 59h14c1 6 7 11 10 21z"/>' +
-    '<ellipse class="pc-fill" cx="50" cy="57" rx="15" ry="4.5"/>' +
-    '<path class="pc-fill" d="M50 18C62 27 67 37 63 46C61 51 57 53 50 53C43 53 39 51 37 46C33 37 38 27 50 18z"/>' +
-    '<circle class="pc-fill" cx="50" cy="13.5" r="4.5"/>' +
-    '<path class="pc-line" d="M57 28L48 38"/>',
+    { solid: '<path d="M42 60C42 68 37 73 29 77H71C63 73 58 68 58 60z"/>' + FOOT + '<circle cx="50" cy="13.5" r="6.2"/>' +
+        '<path d="M50 16C62 23 71 34 71 45C71 53 66 58 59 59H41C34 58 29 53 29 45C29 34 38 23 50 16z"/>' + rim(32, 56, 36, 8.5),
+      over: '<path class="pc-shade" d="M42 64.5h16c.3 1.6.8 3 1.5 4.2-5.4 1.5-13.6 1.5-19 0 .7-1.2 1.2-2.6 1.5-4.2z"/>' + FOOT_SHADE + '<path class="pc-slit" d="M60.5 27.5L51 40"/>' },
     // rook
-    BASE +
-    '<path class="pc-fill" d="M30 80L33 48h34l3 32z"/>' +
-    '<path class="pc-fill" d="M27 49h46v-6H27z"/>' +
-    '<path class="pc-fill" d="M28 43V20h10v8h7v-8h10v8h7v-8h10v23z"/>' +
-    '<path class="pc-line" d="M34 62h32"/>',
+    { solid: '<path d="M33 36H67L71 77H29z"/>' + FOOT +
+        '<path d="M26.5 14h9a2.5 2.5 0 0 1 2.5 2.5V23h6.5v-6.5A2.5 2.5 0 0 1 47 14h6a2.5 2.5 0 0 1 2.5 2.5V23H62v-6.5a2.5 2.5 0 0 1 2.5-2.5h9a2.5 2.5 0 0 1 2.5 2.5V35a6 6 0 0 1-6 6H30a6 6 0 0 1-6-6V16.5a2.5 2.5 0 0 1 2.5-2.5z"/>',
+      over: '<path class="pc-shade" d="M32.5 41h35l.6 6H31.9z"/>' + FOOT_SHADE },
     // queen
-    BASE +
-    '<path class="pc-fill" d="M32 80C36 70 40 65 41 59h18c1 6 5 11 9 21z"/>' +
-    '<path class="pc-fill" d="M31 58L22 30L35 39L37 24L45 36L50 18L55 36L63 24L65 39L78 30L69 58z"/>' +
-    '<ellipse class="pc-fill" cx="50" cy="58" rx="20" ry="4.5"/>' +
-    '<circle class="pc-fill" cx="22" cy="29" r="4.5"/><circle class="pc-fill" cx="37" cy="23" r="4.5"/>' +
-    '<circle class="pc-fill" cx="50" cy="16.5" r="5"/><circle class="pc-fill" cx="63" cy="23" r="4.5"/>' +
-    '<circle class="pc-fill" cx="78" cy="29" r="4.5"/>' +
-    '<path class="pc-line" d="M36 50q14 -4 28 0"/>',
+    { solid: '<path d="M28 60H72C69 68 69 72 73 77H27C31 72 31 68 28 60z"/>' + FOOT +
+        '<path d="M15 31L30 43L32 22L43 39L50 17L57 39L68 22L70 43L85 31L74 60a5 5 0 0 1-5 4H31a5 5 0 0 1-5-4z"/>' +
+        '<circle cx="14.5" cy="29" r="5.8"/><circle cx="31.5" cy="19" r="5.8"/><circle cx="50" cy="14" r="6.2"/><circle cx="68.5" cy="19" r="5.8"/><circle cx="85.5" cy="29" r="5.8"/>',
+      over: '<path class="pc-shade" d="M29.3 64h41.4c-.6 1.8-1 3.4-1 5H30.3c0-1.6-.4-3.2-1-5z"/>' + FOOT_SHADE },
     // king
-    BASE +
-    '<path class="pc-fill" d="M32 80C36 70 40 65 41 59h18c1 6 5 11 9 21z"/>' +
-    '<path class="pc-fill" d="M30 57C22 45 28 31 41 34C43 30 46 28 50 28C54 28 57 30 59 34C72 31 78 45 70 57z"/>' +
-    '<ellipse class="pc-fill" cx="50" cy="58" rx="20" ry="4.5"/>' +
-    '<path class="pc-fill" d="M47 28V21h-6v-6h6V8h6v7h6v6h-6v7z"/>' +
-    '<path class="pc-line" d="M50 34v20"/>',
+    { solid: '<path d="M28 60H72C69 68 69 72 73 77H27C31 72 31 68 28 60z"/>' + FOOT +
+        '<path d="M46 5.5h8a1.5 1.5 0 0 1 1.5 1.5v4.5H60a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5h-4.5V32h-11V20.5H40a1.5 1.5 0 0 1-1.5-1.5v-6a1.5 1.5 0 0 1 1.5-1.5h4.5V7A1.5 1.5 0 0 1 46 5.5z"/>' +
+        '<path d="M50 34C55 25 69 22 78 30C88 40 81 52 73.5 61a6 6 0 0 1-4.5 3H31a6 6 0 0 1-4.5-3C19 52 12 40 22 30C31 22 45 25 50 34z"/>',
+      over: '<path class="pc-shade" d="M29.3 64h41.4c-.6 1.8-1 3.4-1 5H30.3c0-1.6-.4-3.2-1-5z"/>' + FOOT_SHADE + '<path class="pc-slit" d="M50 38V52"/>' },
   ];
-  // Board styles: square, highlight and piece colours for the board, and the backdrop used in video clips.
+  const PIECE_ART = PIECE_SHAPES.map(p => p && `<g class="pc-edge">${p.solid}</g><g class="pc-fill">${p.solid}</g>${p.over}`);
+  // Colours: [lit side, middle, shaded side], edge, shadow, cuts and eyes.
+  const PIECE_COLORS = {
+    w: [['#ffffff', '#f8f8f7', '#dedcd9'], '#6f6c69', '#c9c6c2', '#6a6764'],
+    b: [['#6b6764', '#595552', '#454240'], '#262422', '#3a3735', '#d3d0cc'],
+  };
+  // Board styles: square and highlight colours for the board, and the backdrop used in video clips.
   // `lit` swaps the colour a square glows in for a kind of move that would blend into the board.
-  // Each piece colour is [three gradient stops], outline, inner line, detail (eye), shine.
   const THEMES = {
     cosmic: { name: 'Cosmic', light: '#e9e4f5', dark: '#7b6fb0', last: 'rgba(155, 220, 255, 0.45)', prev: 'rgba(155, 220, 255, 0.2)',
       sel: 'rgba(255, 214, 102, 0.6)', dot: 'rgba(30, 20, 70, 0.32)', frame: 'rgba(139, 123, 255, 0.25)',
-      w: [['#ffffff', '#f1ecfb', '#c9bfe3'], '#2a2140', '#2a2140', '#2a2140', 'rgba(255, 255, 255, 0.9)'],
-      b: [['#5b4b8a', '#2c2347', '#140f22'], '#0c0915', 'rgba(169, 155, 224, 0.75)', '#cfc3ff', 'rgba(205, 190, 255, 0.55)'],
       video: { glow: '#8f6bff', bg: ['#2a1f5c', '#0e1028', '#0b2536'], stars: true, text: '#eef0ff', muted: '#a4aad2', chip: 'rgba(255,255,255,0.12)',
         card: '#1a1d3f', avatarW: '#8c86b8', avatarB: '#4a3f78' } },
     classical: { name: 'Classical', light: '#f0d9b5', dark: '#b58863', last: 'rgba(170, 190, 30, 0.45)', prev: 'rgba(170, 190, 30, 0.22)',
       sel: 'rgba(60, 120, 50, 0.5)', dot: 'rgba(40, 60, 20, 0.35)', frame: 'rgba(92, 56, 28, 0.95)',
-      w: [['#fffef9', '#fbf3e1', '#e6d5ae'], '#33241a', '#33241a', '#33241a', 'rgba(255, 255, 255, 0.9)'],
-      b: [['#4b3b30', '#271c15', '#100a07'], '#0b0705', 'rgba(222, 190, 142, 0.8)', '#ecd3a8', 'rgba(255, 226, 184, 0.45)'],
       video: { glow: '#ffa63d', bg: ['#4a2f1c', '#2a1a10', '#1a100a'], text: '#fbf1e0', muted: '#cbb294', chip: 'rgba(255,235,205,0.14)',
         card: '#3a2417', avatarW: '#b58863', avatarB: '#5e4029', lit: { book: '#fff8e6' } } },
     chesscom: { name: 'Chess.com', light: '#ebecd0', dark: '#739552', last: 'rgba(255, 255, 51, 0.5)', prev: 'rgba(255, 255, 51, 0.22)',
       sel: 'rgba(255, 255, 51, 0.5)', dot: 'rgba(0, 0, 0, 0.16)', frame: 'rgba(0, 0, 0, 0.25)',
-      w: [['#ffffff', '#f9f9f9', '#e6e5e3'], '#4a4745', '#6b6866', '#4a4745', 'rgba(255, 255, 255, 0.9)'],
-      b: [['#686461', '#565250', '#43403d'], '#22201e', '#a5a19e', '#d6d3d0', 'rgba(255, 255, 255, 0.28)'],
       video: { glow: '#8fe04a', bg: ['#302e2b', '#302e2b'], text: '#ffffff', muted: '#a9a7a4', chip: 'rgba(255,255,255,0.12)',
         card: '#262421', avatarW: '#81b64c', avatarB: '#5d5a56', lit: { plain: '#fff04a' } } },
     mono: { name: 'Black and white', light: '#f6f5f7', dark: '#7c7a80', last: 'rgba(255, 211, 77, 0.5)', prev: 'rgba(255, 211, 77, 0.22)',
       sel: 'rgba(255, 211, 77, 0.6)', dot: 'rgba(0, 0, 0, 0.26)', frame: 'rgba(255, 255, 255, 0.16)',
-      w: [['#ffffff', '#f7f7f8', '#d3d3d7'], '#1f1f22', '#1f1f22', '#1f1f22', 'rgba(255, 255, 255, 0.9)'],
-      b: [['#4c4c50', '#242427', '#0d0d0f'], '#050506', 'rgba(200, 200, 206, 0.75)', '#e2e2e6', 'rgba(255, 255, 255, 0.4)'],
       video: { glow: '#d8d8e0', bg: ['#38383c', '#1b1b1e', '#0e0e10'], text: '#ffffff', muted: '#a9a9b0', chip: 'rgba(255,255,255,0.12)',
         card: '#232326', avatarW: '#a2a2a8', avatarB: '#4a4a4f' } },
   };
   const themeVars = T => {
     const v = { light: T.light, dark: T.dark, last: T.last, prev: T.prev, sel: T.sel, dot: T.dot, frame: T.frame };
-    for (const c of ['w', 'b']) {
-      const [grad, stroke, line, detail, shine] = T[c];
-      Object.assign(v, { [`${c}1`]: grad[0], [`${c}2`]: grad[1], [`${c}3`]: grad[2], [`${c}-stroke`]: stroke, [`${c}-line`]: line, [`${c}-detail`]: detail, [`${c}-shine`]: shine });
-    }
-    return Object.entries(v).map(([k, x]) => [/^[wb]\d|^[wb]-/.test(k) ? `--pc-${k}` : `--${k}`, x]);
+    return Object.entries(v).map(([k, x]) => [`--${k}`, x]);
   };
-  const gradient = (id, stop) => `<linearGradient id="${id}" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" style="stop-color:${stop(1)}"/>` +
-    `<stop offset="0.55" style="stop-color:${stop(2)}"/><stop offset="1" style="stop-color:${stop(3)}"/></linearGradient>`;
+  const pieceGradient = (id, stops) => `<linearGradient id="${id}" x1="0" y1="0" x2="1" y2="0.25">` +
+    stops.map((s, i) => `<stop offset="${[0.2, 0.6, 1][i]}" stop-color="${s}"/>`).join('') + '</linearGradient>';
+  const pieceStyle = (at, id, [, edge, shade, cut]) => `${at} .pc-edge{fill:${edge};stroke:${edge};stroke-width:4;stroke-linejoin:round}` +
+    `${at} .pc-fill{fill:url(#${id})}${at} .pc-shade{fill:${shade}}${at} .pc-cut{fill:${cut}}` +
+    `${at} .pc-slit{fill:none;stroke:${cut};stroke-width:3.6;stroke-linecap:round}`;
   document.body.insertAdjacentHTML('afterbegin', '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>' +
-    gradient('pcGradW', n => `var(--pc-w${n})`) + gradient('pcGradB', n => `var(--pc-b${n})`) + '</defs></svg>');
+    ['w', 'b'].map(c => pieceGradient('pcGrad-' + c, PIECE_COLORS[c][0])).join('') + '</defs><style>' +
+    ['w', 'b'].map(c => pieceStyle('.pc-' + c, 'pcGrad-' + c, PIECE_COLORS[c])).join('') + '</style></svg>');
   const pieceSvg = (type, color) =>
     `<svg class="pc pc-${color === WHITE ? 'w' : 'b'}" viewBox="0 0 100 100" aria-hidden="true">${PIECE_ART[type]}</svg>`;
   // The same piece as a stand-alone picture, with its colours written in, for drawing on a video frame.
-  const pieceImage = (T, type, color) => {
-    const [grad, stroke, line, detail, shine] = T[color === WHITE ? 'w' : 'b'];
-    return '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 100 100"><defs>' + gradient('g', n => grad[n - 1]) + '</defs><style>' +
-      `.pc-fill{fill:url(#g);stroke:${stroke};stroke-width:2.6;stroke-linejoin:round}` +
-      `.pc-line,.pc-shine{fill:none;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}.pc-line{stroke:${line}}.pc-shine{stroke:${shine}}` +
-      `.pc-detail{fill:${detail}}</style>${PIECE_ART[type]}</svg>`;
+  const pieceImage = (type, color) => {
+    const C = PIECE_COLORS[color === WHITE ? 'w' : 'b'];
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 100 100"><defs>' + pieceGradient('g', C[0]) +
+      `</defs><style>${pieceStyle('svg', 'g', C)}</style>${PIECE_ART[type]}</svg>`;
   };
   const PIECE_NAME = ['', 'pawn', 'knight', 'bishop', 'rook', 'queen', 'king'];
   const VALUE = [0, 1, 3, 3, 5, 9, 0];
@@ -1859,7 +1840,7 @@
   const clipBpm = () => (songOf(clip.music) || { bpm: 0 }).bpm;
   const clipLook = () => ({ theme: THEMES[clip.theme], shape: clip.shape, speed: clip.speed, bpm: clipBpm(), edit: clip.style !== 'clean', montage: clip.style === 'montage',
     flipped: clip.side === BLACK, marks: MARKS,
-    art: (type, color) => pieceImage(THEMES[clip.theme], type, color) });
+    art: pieceImage, pieces: PIECE_COLORS });
 
   // Ratings already worked out for this game: by an earlier clip, or because it is on the board.
   function knownRatings(res) {

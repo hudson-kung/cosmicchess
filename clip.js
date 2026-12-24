@@ -52,7 +52,7 @@ const CosmicClip = (() => {
   // ---------------- Drawing ----------------
   // game: { boards: [squares after 0, 1, 2… moves], plies: [{ from, to, slides, check, san, no, color, mark, cp, clock, kind }],
   //         startCheck, names, elos, clocks, title, sub, result: { title, sub, acc, winner } }
-  // look: { theme, shape, flipped, speed, bpm, edit, montage, marks: { cls: { sym, label } }, art(type, color) -> svg text }
+  // look: { theme, shape, flipped, speed, bpm, edit, montage, marks: { cls: { sym, label } }, art(type, color) -> svg text, pieces: their colours }
   async function scene(game, look) {
     if (look.montage) return montage(game, look);
     const { theme: T, edit } = look, V = T.video;
@@ -358,7 +358,7 @@ const CosmicClip = (() => {
 
     // Bits of the captured piece flying off.
     function shatter(ctx, ply, code, since) {
-      const [x, y] = xy(ply.to), f = since / 0.7, colors = T[code >> 3 ? 'b' : 'w'];
+      const [x, y] = xy(ply.to), f = since / 0.7, colors = look.pieces[code >> 3 ? 'b' : 'w'];
       for (let i = 0; i < 20; i++) {
         const a = wobble(ply.to * 31 + i) * TAU, v = sq * (0.8 + 2.4 * wobble(ply.from * 17 + i * 3)), size = sq * (0.05 + 0.09 * wobble(i * 7 + 1));
         ctx.save();
