@@ -448,6 +448,7 @@
   const avg = a => (a.length ? (a.reduce((x, y) => x + y, 0) / a.length).toFixed(1) : '–');
 
   function renderStats() {
+    $('modalPgn').hidden = !lineUci().length; // resigned before any move
     const el = $('modalStats');
     const st = reviewStats();
     // Columns: you then the bot, or White then Black in bot vs bot.
@@ -768,6 +769,8 @@
     $('stopBtn').title = practice ? 'Clear the board and go back to the menu' : 'Stop the match and go back to the menu';
     document.querySelector('.actions').classList.toggle('watching', w || practice);
     $('nextBtn').hidden = !(G.over && G.awaitNext);
+    $('pgnCopyBtn').hidden = !(G.started && lineUci().length && (G.over || both()));
+    document.querySelectorAll('.pgn-out').forEach(x => x.remove()); // left from an earlier position
     $('pauseBtn').textContent = G.paused ? '▶ Resume' : '⏸ Pause';
     $('pauseBtn').disabled = !w || !!G.over;
   }
@@ -813,7 +816,7 @@
     G.startFen = boardFen();
     G.pos = new C.Position(G.startFen);
     G.uci = []; G.san = []; G.future = []; G.pgn = null;
-    G.over = null; G.started = true; G.userFlip = false;
+    G.over = null; G.started = true; G.startedAt = new Date(); G.userFlip = false;
     G.selected = -1; G.targets = []; G.lastMove = null; G.hint = null; G.evalCp = 0;
     hidePromo();
     $('modal').hidden = true;
@@ -1608,11 +1611,17 @@
     if (!sans.length) return '';
     if (G.pgn && G.pgn.plies === sans.length) return G.pgn.text;
     const bots = [WHITE, BLACK].map(botIdxFor);
+    // Stepped back through the line: the result is the one at its end, not at the position shown.
+    const end = G.future.length ? linePosition(gameLine(), sans.length).status() : G.over;
+    const over = end && end.over ? end : null;
+    const d = G.startedAt || new Date(), two = n => String(n).padStart(2, '0');
     const names = bots.map((i, c) => (G.pgn ? G.pgn.names[c] : i >= 0 ? botLabel(BOTS[i]) : both() ? colorWord(c) : 'You'));
-    const tags = { White: names[WHITE], Black: names[BLACK], Result: G.over ? G.over.result : '*' };
+    const tags = { Event: 'Cosmic Chess', Site: 'Cosmic Chess', Date: `${d.getFullYear()}.${two(d.getMonth() + 1)}.${two(d.getDate())}`, Round: '-',
+      White: names[WHITE], Black: names[BLACK], Result: over ? over.result : '*' };
+    if (G.pgn) for (const c of [WHITE, BLACK]) if (G.pgn.elos[c]) tags[colorWord(c) + 'Elo'] = G.pgn.elos[c];
     bots.forEach((i, c) => { if (i >= 0) tags[colorWord(c) + 'Elo'] = String(BOTS[i].elo); });
-    if (G.over) tags.Termination = G.over.winner === -1 ? `Drawn by ${G.over.reason}` : `${names[G.over.winner]} won by ${G.over.reason}`;
-    if (G.startFen !== C.START_FEN) tags.FEN = G.startFen;
+    if (over) tags.Termination = over.winner === -1 ? `Drawn by ${over.reason}` : `${names[over.winner]} won by ${over.reason}`;
+    if (G.startFen !== C.START_FEN) Object.assign(tags, { SetUp: '1', FEN: G.startFen });
     let n = +G.startFen.split(' ')[5] || 1, side = startSide(), text = '';
     sans.forEach((s, i) => {
       if (side === WHITE || !i) text += `${n}${side === WHITE ? '.' : '...'} `;
@@ -1620,8 +1629,30 @@
       if (side === BLACK) n++;
       side ^= 1;
     });
-    return Object.entries(tags).map(([k, v]) => `[${k} "${v.replace(/["\\]/g, '\\$&')}"]`).join('\n') + `\n\n${text}${tags.Result}`;
+    return Object.entries(tags).map(([k, v]) => `[${k} "${v.replace(/["\\]/g, '\\$&')}"]`).join('\n') + '\n\n' +
+      `${text}${tags.Result}`.replace(/(.{1,80})(?: |$)/g, '$1\n').trim();
   }
+
+  // Copies the game's PGN. If the clipboard is blocked, shows the text under the button instead.
+  async function copyPgn(btn) {
+    const pgn = currentPgn();
+    if (!pgn) return;
+    let ok = true;
+    try { await navigator.clipboard.writeText(pgn); } catch {
+      const t = document.createElement('textarea');
+      t.value = pgn; t.readOnly = true; t.rows = 5; t.className = 'pgn-out'; t.setAttribute('aria-label', 'PGN of this game');
+      document.querySelectorAll('.pgn-out').forEach(x => x.remove());
+      btn.after(t);
+      t.select();
+      try { ok = document.execCommand('copy'); } catch { ok = false; }
+      if (ok) t.remove();
+    }
+    btn.textContent = ok ? '✓ PGN copied' : 'Press Ctrl+C to copy';
+    clearTimeout(btn.timer);
+    btn.timer = setTimeout(() => { btn.textContent = '📋 Copy PGN'; }, 2500);
+  }
+  $('modalPgn').onclick = e => copyPgn(e.currentTarget);
+  $('pgnCopyBtn').onclick = e => copyPgn(e.currentTarget);
 
   // Everything the video needs to know about the game. `analysis` is null for a clip without ratings.
   function clipGame(res, analysis) {
