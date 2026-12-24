@@ -456,11 +456,11 @@ button.small { padding: 6px 10px; font-size: 13px; }
 .pop-anchor { position: relative; }
 .theme-pop {
   position: absolute; right: 0; top: calc(100% + 8px); z-index: 30; padding: 12px; border-radius: 16px;
-  display: grid; grid-template-columns: repeat(3, 112px); gap: 8px;
+  display: grid; grid-template-columns: repeat(2, 124px); gap: 8px;
   background: #1a1d3f; border: 1px solid var(--panel-border); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
 }
 .theme-pop[hidden] { display: none; }
-.theme-pop button { padding: 8px; font-size: 13px; }
+.theme-pop [data-theme] { padding: 8px; font-size: 13px; white-space: normal; display: flex; flex-direction: column; justify-content: flex-start; }
 .theme-pop button.active { border-color: var(--accent); background: rgba(139, 123, 255, 0.25); box-shadow: 0 0 0 1px var(--accent); }
 .mini { display: grid; grid-template-columns: repeat(2, 1fr); border-radius: 6px; overflow: hidden; margin-bottom: 7px; }
 .mini i { aspect-ratio: 1; display: grid; place-items: center; background: var(--light); }
@@ -476,7 +476,7 @@ button.small { padding: 6px 10px; font-size: 13px; }
 }
 @media (max-width: 760px) {
   .pop-anchor { position: static; }
-  .theme-pop { left: 12px; right: 12px; top: calc(100% + 4px); grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .theme-pop { left: 12px; right: 12px; top: calc(100% + 4px); grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 /* ---------- Clip maker ---------- */

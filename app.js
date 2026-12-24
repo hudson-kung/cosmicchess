@@ -120,6 +120,7 @@
     '<path class="pc-line" d="M50 34v20"/>',
   ];
   // Board styles: square, highlight and piece colours for the board, and the backdrop used in video clips.
+  // `lit` swaps the colour a square glows in for a kind of move that would blend into the board.
   // Each piece colour is [three gradient stops], outline, inner line, detail (eye), shine.
   const THEMES = {
     cosmic: { name: 'Cosmic', light: '#e9e4f5', dark: '#7b6fb0', last: 'rgba(155, 220, 255, 0.45)', prev: 'rgba(155, 220, 255, 0.2)',
@@ -133,13 +134,19 @@
       w: [['#fffef9', '#fbf3e1', '#e6d5ae'], '#33241a', '#33241a', '#33241a', 'rgba(255, 255, 255, 0.9)'],
       b: [['#4b3b30', '#271c15', '#100a07'], '#0b0705', 'rgba(222, 190, 142, 0.8)', '#ecd3a8', 'rgba(255, 226, 184, 0.45)'],
       video: { glow: '#ffa63d', bg: ['#4a2f1c', '#2a1a10', '#1a100a'], text: '#fbf1e0', muted: '#cbb294', chip: 'rgba(255,235,205,0.14)',
-        card: '#3a2417', avatarW: '#b58863', avatarB: '#5e4029' } },
+        card: '#3a2417', avatarW: '#b58863', avatarB: '#5e4029', lit: { book: '#fff8e6' } } },
     chesscom: { name: 'Chess.com', light: '#ebecd0', dark: '#739552', last: 'rgba(255, 255, 51, 0.5)', prev: 'rgba(255, 255, 51, 0.22)',
       sel: 'rgba(255, 255, 51, 0.5)', dot: 'rgba(0, 0, 0, 0.16)', frame: 'rgba(0, 0, 0, 0.25)',
       w: [['#ffffff', '#f9f9f9', '#e6e5e3'], '#4a4745', '#6b6866', '#4a4745', 'rgba(255, 255, 255, 0.9)'],
       b: [['#686461', '#565250', '#43403d'], '#22201e', '#a5a19e', '#d6d3d0', 'rgba(255, 255, 255, 0.28)'],
       video: { glow: '#8fe04a', bg: ['#302e2b', '#302e2b'], text: '#ffffff', muted: '#a9a7a4', chip: 'rgba(255,255,255,0.12)',
-        card: '#262421', avatarW: '#81b64c', avatarB: '#5d5a56' } },
+        card: '#262421', avatarW: '#81b64c', avatarB: '#5d5a56', lit: { plain: '#fff04a' } } },
+    mono: { name: 'Black and white', light: '#f6f5f7', dark: '#7c7a80', last: 'rgba(255, 211, 77, 0.5)', prev: 'rgba(255, 211, 77, 0.22)',
+      sel: 'rgba(255, 211, 77, 0.6)', dot: 'rgba(0, 0, 0, 0.26)', frame: 'rgba(255, 255, 255, 0.16)',
+      w: [['#ffffff', '#f7f7f8', '#d3d3d7'], '#1f1f22', '#1f1f22', '#1f1f22', 'rgba(255, 255, 255, 0.9)'],
+      b: [['#4c4c50', '#242427', '#0d0d0f'], '#050506', 'rgba(200, 200, 206, 0.75)', '#e2e2e6', 'rgba(255, 255, 255, 0.4)'],
+      video: { glow: '#d8d8e0', bg: ['#38383c', '#1b1b1e', '#0e0e10'], text: '#ffffff', muted: '#a9a9b0', chip: 'rgba(255,255,255,0.12)',
+        card: '#232326', avatarW: '#a2a2a8', avatarB: '#4a4a4f' } },
   };
   const themeVars = T => {
     const v = { light: T.light, dark: T.dark, last: T.last, prev: T.prev, sel: T.sel, dot: T.dot, frame: T.frame };
@@ -1732,7 +1739,7 @@
   applyTheme();
 
   // ---------------- Clip maker: a PGN becomes a video ----------------
-  const clip = Object.assign({ style: 'edit', music: 'raya', speed: 'normal', shape: 'tall', marks: true, effects: false }, store.get('clip', {}), {
+  const clip = Object.assign({ music: 'raya', board: 'mono', speed: 'normal', shape: 'tall', marks: true, effects: false }, store.get('clip', {}), {
     side: WHITE, theme: G.theme, // chosen each time the window opens
     game: null, // the parsed PGN
     who: { key: '', names: ['', ''], elos: ['', ''] }, // the players' names and ratings, from the PGN until you change them
@@ -1743,9 +1750,15 @@
     song: null, // your own song: { name, L, R, seconds, bpm, first, peak, rms, from }
     playing: null, // the music preview: { id, stop }
   });
+  // Montage is the newest style, so everyone starts on it once; after that your choice is kept.
+  if (!/^(montage|edit|clean)$/.test(clip.look)) clip.look = 'montage';
+  clip.style = clip.look;
+  // Montage remembers its own board; the other styles start with the one you play on.
+  if (!Object.hasOwn(THEMES, clip.board)) clip.board = 'mono';
+  const styleBoard = () => (clip.style === 'montage' ? clip.board : G.theme);
   if (clip.music !== 'none' && !CosmicMusic.TRACKS.some(t => t.id === clip.music)) clip.music = 'raya';
   const RATERS = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) >> 1));
-  const mmss = s => `${Math.floor(s / 60)}:${String(Math.round(s) % 60).padStart(2, '0')}`;
+  const mmss = s => `${Math.floor(Math.round(s) / 60)}:${String(Math.round(s) % 60).padStart(2, '0')}`;
   const clipKey = res => res.fen + '|' + res.moves.map(m => m.uci).join(' ');
 
   // The game on the board as a PGN, or '' if no move has been played.
@@ -1836,7 +1849,7 @@
     game.result = {
       title: winner >= 0 ? (info.names[winner] === 'You' ? 'You win' : `${info.names[winner]} wins`) : score ? 'Draw' : 'To be continued',
       sub: [score, how].filter(Boolean).join(' · '),
-      acc: stats ? [avg(stats[WHITE].acc), avg(stats[BLACK].acc)] : null,
+      acc: stats ? [avg(stats[WHITE].acc), avg(stats[BLACK].acc)] : null, winner,
     };
     return game;
   }
@@ -1844,7 +1857,7 @@
   // The chosen music: one of the app's songs, your own, or nothing.
   const songOf = id => (id === 'song' ? clip.song : CosmicMusic.TRACKS.find(t => t.id === id)) || null;
   const clipBpm = () => (songOf(clip.music) || { bpm: 0 }).bpm;
-  const clipLook = () => ({ theme: THEMES[clip.theme], shape: clip.shape, speed: clip.speed, bpm: clipBpm(), edit: clip.style === 'edit',
+  const clipLook = () => ({ theme: THEMES[clip.theme], shape: clip.shape, speed: clip.speed, bpm: clipBpm(), edit: clip.style !== 'clean', montage: clip.style === 'montage',
     flipped: clip.side === BLACK, marks: MARKS,
     art: (type, color) => pieceImage(THEMES[clip.theme], type, color) });
 
@@ -1982,7 +1995,7 @@
       ${id === 'none' ? '<span class="play"></span>' : `<button type="button" class="play" data-play="${id}" aria-label="${clip.playing && clip.playing.id === id ? 'Stop' : 'Play'} ${escapeHtml(name)}">${clip.playing && clip.playing.id === id ? '■' : '▶'}</button>`}
       <button type="button" class="pick" data-tune="${id}" aria-pressed="${clip.music === id}"><b>${escapeHtml(name)}</b><span>${note}</span></button></div>`;
     const top = $('tunes').scrollTop;
-    $('tunes').innerHTML = CosmicMusic.TRACKS.map(t => row(t.id, t.name, `${t.note} · ${t.bpm} BPM`)).join('') +
+    $('tunes').innerHTML = CosmicMusic.TRACKS.map(t => row(t.id, t.name, `${t.note} · ${Math.round(t.bpm)} BPM`)).join('') +
       (clip.song ? row('song', clip.song.name, `Your song · ${Math.round(clip.song.bpm)} BPM`) : '') + row('none', 'No music', '');
     $('tunes').scrollTop = top;
     const s = songOf(clip.music);
@@ -2079,7 +2092,7 @@
     readClipPgn();
     // A game taken from the board is shown the way the board is turned.
     if (fill && !text) clip.side = flipped() ? BLACK : WHITE;
-    clip.theme = G.theme;
+    clip.theme = styleBoard();
     $('clipBots').innerHTML = BOTS.filter(b => !b.custom).map(b => `<option value="${escapeHtml(b.name)}">`).join('');
     $('clipModal').hidden = false;
     renderClip();
@@ -2150,12 +2163,14 @@
     document.body.appendChild(a); a.click(); a.remove();
   }
 
-  const saveClipPrefs = () => store.set('clip', { style: clip.style, music: clip.music === 'song' ? store.get('clip', {}).music || 'raya' : clip.music, speed: clip.speed, shape: clip.shape, marks: clip.marks, effects: clip.effects });
+  const saveClipPrefs = () => store.set('clip', { look: clip.style, board: clip.board, music: clip.music === 'song' ? store.get('clip', {}).music || 'raya' : clip.music, speed: clip.speed, shape: clip.shape, marks: clip.marks, effects: clip.effects });
   document.querySelectorAll('[data-clip]').forEach(seg => seg.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
-    const k = seg.dataset.clip;
+    const k = seg.dataset.clip, was = clip.style;
     clip[k] = k === 'side' ? +b.dataset.v : b.dataset.v;
+    if (k === 'theme' && clip.style === 'montage') clip.board = clip.theme;
+    if (k === 'style' && (was === 'montage') !== (clip.style === 'montage')) clip.theme = styleBoard();
     saveClipPrefs();
     renderClip();
   }));

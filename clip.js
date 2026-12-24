@@ -22,7 +22,7 @@ const CosmicClip = (() => {
   // ---------------- Timeline ----------------
   // When each move starts and lands. With music (`bpm`) every piece lands on a beat, the first one on the drop.
   // Rated highlights stay up longer, great and brilliant moves most of all; in an edit the last move also gets a slow, dramatic slide.
-  function timeline(plies, { speed = 'normal', bpm = 0, edit = false } = {}) {
+  function timeline(plies, { speed = 'normal', bpm = 0, edit = false, montage = false } = {}) {
     const beat = 60 / (bpm || 1);
     // Normal speed is the 1, 2 or 4 beats closest to a second; slow and fast are twice and half that.
     const normal = beat * Math.pow(2, Math.round(Math.log2(1 / beat))), step = bpm
@@ -34,7 +34,7 @@ const CosmicClip = (() => {
       const bad = { mistake: 0.5, blunder: 1, catastrophe: 1 }[mark] || 0;
       return bpm ? (bad === 1 ? 2 * beat : 0) : bad * 0.6 * step;
     };
-    const starts = [], lands = [], slides = [], n = plies.length, drop = bpm ? 4 * beat : INTRO + 0.3;
+    const starts = [], lands = [], slides = [], n = plies.length, drop = bpm ? (montage ? 2 * Math.ceil(1.3 / beat) : 4) * beat : montage ? 2.9 : INTRO + 0.3;
     let t = drop;
     plies.forEach((p, i) => {
       const last = i === n - 1;
@@ -45,15 +45,16 @@ const CosmicClip = (() => {
       t += step + extra(p.mark);
     });
     const done = n ? lands[n - 1] : drop, rest = n && HOLD[plies[n - 1].mark] ? step + extra(plies[n - 1].mark) : 0;
-    const outro = n ? done + Math.max(rest, bpm ? Math.max(4 * beat, 1.8) : 2.2) : drop;
+    const outro = n ? done + Math.max(rest, bpm ? Math.max(4 * beat, montage ? 2.4 : 1.8) : montage ? 2.5 : 2.2) : drop;
     return { starts, lands, slides, drop, beat: bpm ? beat : 0, outro, total: outro + OUTRO };
   }
 
   // ---------------- Drawing ----------------
   // game: { boards: [squares after 0, 1, 2… moves], plies: [{ from, to, slides, check, san, no, color, mark, cp, clock, kind }],
-  //         startCheck, names, elos, clocks, title, sub, result: { title, sub, acc } }
-  // look: { theme, shape, flipped, speed, bpm, edit, marks: { cls: { sym, label } }, art(type, color) -> svg text }
+  //         startCheck, names, elos, clocks, title, sub, result: { title, sub, acc, winner } }
+  // look: { theme, shape, flipped, speed, bpm, edit, montage, marks: { cls: { sym, label } }, art(type, color) -> svg text }
   async function scene(game, look) {
+    if (look.montage) return montage(game, look);
     const { theme: T, edit } = look, V = T.video;
     const [W, H] = SHAPES[look.shape];
     const rated = game.plies.some(p => p.mark), hasEval = game.plies.some(p => p.cp != null);
@@ -460,6 +461,368 @@ const CosmicClip = (() => {
       seconds: time.total, drop: time.drop, lands: time.lands, kinds: game.plies.map(p => p.kind), hits,
     };
     return { W, H, fps: edit ? 60 : 30, time, sound, at, draw, plies: game.plies };
+  }
+
+  // ---------------- Montage style ----------------
+  // The whole frame is the board, which the camera chases the pieces across. Squares glow in the colour of the
+  // move's rating, and on a big move everything else goes dark while that one piece pulses with the music.
+  // It opens on a split screen with both players and ends on the result. Same shape of result as scene().
+  const VIVID = {
+    spectacular: '#38ffc0', brilliant: '#19e3d6', great: '#3f9bff', best: '#6fdc1e', excellent: '#8fe04a', good: '#a9d673',
+    book: '#c99b6c', forced: '#9aa6c9', inaccuracy: '#ffc31f', mistake: '#ff8b1c', blunder: '#ff3434', catastrophe: '#d3001f',
+  };
+  const PLAIN = '#a9d673', GOLD = '#ffd34d', DANGER = '#ff2b2b';
+  const WIDE = '"Arial Black", "Segoe UI Black", "Segoe UI", system-ui, sans-serif';
+
+  // A colour (#rrggbb) made darker: 1 leaves it alone, 0 is black.
+  const dim = (hex, by) => '#' + [1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * by).toString(16).padStart(2, '0')).join('');
+
+  async function montage(game, look) {
+    const [W, H] = SHAPES[look.shape], T = look.theme, time = timeline(game.plies, look), n = game.plies.length;
+    const U = Math.min(W, H) / 100, beat = time.beat || 0.5, SQ = 200; // SQ: pixels per square in the stored pictures
+    const canvas = (w, h, paint) => { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), c); return c; };
+    const load = (svg, size) => new Promise((ok, bad) => {
+      const img = new Image();
+      img.onload = () => ok(canvas(size, size, x => {
+        x.shadowColor = 'rgba(0,0,0,0.4)'; x.shadowBlur = size * 0.02; x.shadowOffsetY = size * 0.014;
+        x.drawImage(img, size * 0.05, size * 0.05, size * 0.9, size * 0.9);
+      }));
+      img.onerror = () => bad(new Error('A chess piece could not be drawn.'));
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    });
+    const art = {}, kings = [];
+    await Promise.all([0, 1].flatMap(color => [1, 2, 3, 4, 5, 6].map(async type => { art[(color << 3) | type] = await load(look.art(type, color), 300); }))
+      .concat([0, 1].map(async color => { kings[color] = await load(look.art(6, color), 700); })));
+
+    const spot = s => { const d = look.flipped ? 63 - s : s; return [(d & 7) + 0.5, (d >> 3) + 0.5]; }; // the middle of a square, in squares
+    const paintBoard = (light, dark) => canvas(8 * SQ, 8 * SQ, x => {
+      for (let s = 0; s < 64; s++) { x.fillStyle = ((s >> 3) + (s & 7)) & 1 ? dark : light; x.fillRect((s & 7) * SQ, (s >> 3) * SQ, SQ, SQ); }
+    });
+    const dayBoard = paintBoard(T.light, T.dark), nightBoard = paintBoard(dim(T.light, 0.58), dim(T.dark, 0.12));
+    // A soft square of light, one for each colour.
+    const glows = {};
+    const glow = color => glows[color] || (glows[color] = canvas(300, 300, x => {
+      x.shadowColor = color; x.shadowOffsetX = 1000; x.fillStyle = color;
+      for (const b of [70, 40]) { x.shadowBlur = b; x.fillRect(-900, 100, 100, 100); }
+    }));
+    const fogs = {};
+    const fog = color => fogs[color] || (fogs[color] = canvas(256, 256, x => {
+      const g = x.createRadialGradient(128, 128, 0, 128, 128, 128);
+      g.addColorStop(0, color); g.addColorStop(0.35, color + '99'); g.addColorStop(1, color + '00');
+      x.fillStyle = g; x.fillRect(0, 0, 256, 256);
+    }));
+    const edges = canvas(Math.round(W / 4), Math.round(H / 4), (x, c) => {
+      const g = x.createRadialGradient(c.width / 2, c.height / 2, Math.min(c.width, c.height) * 0.42, c.width / 2, c.height / 2, Math.hypot(c.width, c.height) * 0.56);
+      g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.6)');
+      x.fillStyle = g; x.fillRect(0, 0, c.width, c.height);
+    });
+    // The starting position, out of focus, for behind the players.
+    const sharp = canvas(800, 800, x => {
+      x.drawImage(dayBoard, 0, 0, 800, 800);
+      game.boards[0].forEach((p, s) => { if (p) { const [c, r] = spot(s); x.drawImage(art[p], (c - 0.5) * 100, (r - 0.5) * 100, 100, 100); } });
+    });
+    const backdrop = canvas(800, 800, x => { x.drawImage(sharp, 0, 0); x.filter = 'blur(7px)'; x.drawImage(sharp, 0, 0); });
+
+    // ---- What happens on each move ----
+    const last = n - 1, STAR = { spectacular: 1, brilliant: 1, great: 1 }, OOPS = { mistake: 0.6, blunder: 1, catastrophe: 1 };
+    const acts = game.plies.map((p, i) => {
+      const [fx, fy] = spot(p.from), [tx, ty] = spot(p.to);
+      return { p, fx, fy, tx, ty, star: !!STAR[p.mark] || i === last, color: p.mark ? VIVID[p.mark] : i === last ? GOLD : PLAIN,
+        lit: !p.mark && i === last ? GOLD : (T.video.lit || {})[p.mark || 'plain'] || VIVID[p.mark] || PLAIN,
+        took: game.boards[i][p.to], land: time.lands[i], start: time.starts[i], slide: time.slides[i] };
+    });
+    const COLS = { tall: 4.7, square: 5.2, wide: 8.9 }[look.shape];
+    // Where the camera looks for a move: both of its squares in the picture, closer to where it lands.
+    const views = acts.map(a => {
+      const z = Math.min(W / Math.max(COLS, Math.abs(a.tx - a.fx) + 2.4), H / Math.max(4.6, Math.abs(a.ty - a.fy) + 2.4));
+      const fit = (v, half) => (half - 0.6 < 8.6 - half ? clamp(v, half - 0.6, 8.6 - half) : 4);
+      return { z, x: fit(a.tx * 0.6 + a.fx * 0.4, W / 2 / z), y: fit(a.ty * 0.6 + a.fy * 0.4, H / 2 / z) };
+    });
+    const start = { z: Math.min(W, H) / 8.2, x: 4, y: 4 };
+    const leave = acts.map((a, i) => (i ? Math.max(acts[i - 1].land + 0.12, a.start - (acts[i - 1].star ? 0.12 : 0.3)) : a.start - 0.35));
+
+    function at(t) {
+      let k = 0;
+      while (k < n && acts[k].start <= t + 1e-6) k++;
+      const a = k ? acts[k - 1] : null, since = a ? t - a.land : 9;
+      return { t, k, since, slide: a ? a.slide : 1, p: a ? glide(1 + since / a.slide) : 1, out: clamp((t - time.outro) / 0.35, 0, 1), key: null };
+    }
+
+    // How dark it is: full while a big move is held, and rising while the last piece flies in.
+    function night(t) {
+      let d = 0;
+      acts.forEach((a, i) => {
+        if (!a.star) return;
+        const end = i < last ? leave[i + 1] + 0.1 : Infinity;
+        if (t >= a.land) d = Math.max(d, clamp((end - t) / 0.12, 0, 1));
+        else if (i === last && i && t > a.start) d = Math.max(d, 0.85 * clamp((t - a.start) / 0.2, 0, 1));
+      });
+      return d;
+    }
+
+    function camera(t, a, since, held) {
+      let i = 0;
+      while (i < n && leave[i] <= t) i++;
+      const from = i > 1 ? views[i - 2] : start, to = i ? views[i - 1] : start;
+      const e = i ? glide((t - leave[i - 1]) / Math.max(0.2, acts[i - 1].land + 0.04 - leave[i - 1])) : 1;
+      const c = { x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e, z: from.z * Math.pow(to.z / from.z, e), r: 0 };
+      c.x += 0.07 * Math.sin(t * 0.9); c.y += 0.07 * Math.sin(t * 0.7 + 1); c.r = 0.008 * Math.sin(t * 0.6);
+      if (!a) return c;
+      if (since > 0) c.z *= 1 + (a.took ? 0.07 : 0.03) * Math.exp(-since * 7);
+      if (since <= 0 && a === acts[last] && n > 1) { // pull back and tip over while the last piece flies
+        const f = Math.sin(Math.PI * clamp(1 + since / a.slide, 0, 1));
+        c.z *= 1 - 0.2 * f; c.r += 0.12 * f;
+      }
+      if (since > 0 && held > 0) { // move in on the piece, a little closer on every beat
+        const b = since / beat, q = b - Math.floor(b), h = held * clamp(since / 0.05, 0, 1);
+        c.x += (a.tx - c.x) * 0.75 * h; c.y += (a.ty - c.y) * 0.6 * h;
+        c.z *= 1 + h * (0.34 + 0.15 * ease(q)); c.r += h * (Math.floor(b) % 2 ? -1 : 1) * 0.035 * (1 - 0.6 * q);
+      }
+      return c;
+    }
+
+    const caps = (ctx, size, weight = 900) => { ctx.font = `${weight} ${size}px ${WIDE}`; };
+    // Text shrunk to fit `max` (to half its size at most, then cut short), drawn around x.
+    function fitted(ctx, str, x, y, size, max) {
+      caps(ctx, size);
+      caps(ctx, size * clamp(max / (ctx.measureText(str).width || 1), 0.5, 1));
+      if (ctx.measureText(str).width > max + 1) {
+        const all = Array.from(str);
+        while (all.length > 1 && ctx.measureText(all.join('') + '…').width > max) all.pop();
+        str = all.join('') + '…';
+      }
+      ctx.fillText(str, x, y);
+    }
+
+    function badge(ctx, a, x, y, r, shine) {
+      if (r < 1) return;
+      const cls = a.p.mark;
+      ctx.drawImage(fog(a.color), x - r * 2.4, y - r * 2.4, r * 4.8, r * 4.8);
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = a.color; ctx.fill();
+      ctx.lineWidth = r * 0.1; ctx.strokeStyle = `rgba(255,255,255,${0.35 + 0.65 * shine})`; ctx.stroke();
+      ctx.fillStyle = '#fff';
+      if (cls === 'book') {
+        ctx.save(); ctx.translate(x - r * 0.64, y - r * 0.64); ctx.scale(r * 0.08, r * 0.08); ctx.fill(new Path2D(BOOK_PATH)); ctx.restore();
+        return;
+      }
+      const sym = look.marks[cls].sym;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; caps(ctx, r * (sym.length > 2 ? 0.9 : 1.15));
+      ctx.fillText(sym, x, y + r * 0.06, r * 1.7);
+      ctx.textBaseline = 'alphabetic';
+    }
+
+    function dust(ctx, t, alpha) {
+      ctx.fillStyle = '#fff';
+      for (let i = 0; i < 34; i++) {
+        const v = 0.02 + 0.05 * wobble(i + 40), y = 1 - ((wobble(i) + t * v) % 1), x = wobble(i + 80) + 0.03 * Math.sin(t * 0.8 + i);
+        ctx.globalAlpha = alpha * (0.25 + 0.75 * wobble(i + 120));
+        ctx.beginPath(); ctx.arc(x * W, y * H, U * (0.12 + 0.28 * wobble(i + 160)), 0, 7); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function play(ctx, s) {
+      const { t, k, p, since } = s, a = k ? acts[k - 1] : null, moving = a && p < 1, board = game.boards[k];
+      const dark = night(t), held = a && a.star && since > 0 ? dark : 0, c = camera(t, a, since, held), z = c.z;
+      const b = held ? since / beat : 0, q = b - Math.floor(b), kick = held ? Math.exp(-q * 3.6) : 0;
+      // From squares to the screen, for things that must stay upright or inside the picture.
+      const cos = Math.cos(c.r), sin = Math.sin(c.r);
+      const put = (x, y) => { const X = (x - c.x) * z, Y = (y - c.y) * z; return [W / 2 + X * cos - Y * sin, H / 2 + X * sin + Y * cos]; };
+      const world = () => { ctx.setTransform(z * cos, z * sin, -z * sin, z * cos, W / 2 - z * (c.x * cos - c.y * sin), H / 2 - z * (c.x * sin + c.y * cos)); };
+      const screen = () => ctx.setTransform(1, 0, 0, 1, 0, 0);
+      const square = (x, y, color, alpha, halo) => {
+        if (alpha <= 0) return;
+        if (halo > 0) { ctx.globalAlpha = Math.min(1, alpha * halo); ctx.drawImage(glow(color), x - 1.5, y - 1.5, 3, 3); }
+        ctx.globalAlpha = Math.min(1, alpha); ctx.fillStyle = color; ctx.fillRect(x - 0.5, y - 0.5, 1, 1);
+        ctx.globalAlpha = 1;
+      };
+      const piece = (code, x, y, size = 1, turn = 0) => {
+        ctx.save(); ctx.translate(x, y); if (turn) ctx.rotate(turn);
+        ctx.drawImage(art[code], -size / 2, -size / 2, size, size); ctx.restore();
+      };
+
+      screen();
+      ctx.fillStyle = dim(T.dark, 0.47); ctx.fillRect(0, 0, W, H);
+      if (dark) { ctx.globalAlpha = dark; ctx.fillStyle = '#08090b'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+      world();
+      ctx.drawImage(dayBoard, 0, 0, 8, 8);
+      if (dark) { ctx.globalAlpha = dark; ctx.drawImage(nightBoard, 0, 0, 8, 8); ctx.globalAlpha = 1; }
+
+      // The move before stays lit until this one lands.
+      const old = k > 1 ? acts[k - 2] : null, fade = old ? clamp(1 - (since + 0.05) / 0.25, 0, 1) : 0;
+      if (old) square(old.tx, old.ty, old.lit, 0.75 * fade, 0.5);
+      if (a) {
+        square(a.fx, a.fy, a.lit, 0.5 * clamp((since + a.slide) / 0.15, 0, 1) * (held ? 0.3 : 1), 0.4);
+        if (since > -0.12) {
+          square(a.tx, a.ty, a.lit, clamp((since + 0.12) / 0.12, 0, 1) * 0.95, 0.9);
+          square(a.tx, a.ty, '#ffffff', 0.75 * Math.exp(-Math.max(0, since) * 7) * (since > 0 ? 1 : 0), 0);
+        }
+      }
+      const check = !a ? game.startCheck : moving ? -1 : a.p.check;
+      if (check >= 0) { const [x, y] = spot(check); square(x, y, DANGER, 0.8 + 0.2 * Math.cos(since * 9), 1); }
+
+      const slides = new Map(moving ? a.p.slides : []), before = k ? game.boards[k - 1] : null;
+      for (let i = 0; i < 64; i++) if (board[i] && !slides.has(i)) piece(board[i], ...spot(i));
+      if (moving && p < 0.86 && before[a.p.to]) piece(before[a.p.to], a.tx, a.ty);
+      if (a && a.took && since > -0.05 && since < 0.6) { // the captured piece is knocked away
+        const f = clamp((since + 0.05) / 0.65, 0, 1), dx = a.tx - a.fx, dy = a.ty - a.fy, len = Math.hypot(dx, dy) || 1, e = ease(f) * 1.5;
+        ctx.globalAlpha = 1 - f;
+        piece(a.took, a.tx + (dx / len) * e, a.ty + (dy / len) * e + f * f * 0.5, 1 - 0.25 * f, (dx < 0 ? -1 : 1) * f * 2.6);
+        ctx.globalAlpha = 1;
+      }
+      const final = a === acts[last] && n > 1;
+      for (const [to, from] of slides) {
+        const [x0, y0] = spot(from), [x1, y1] = spot(to), code = before[from] || board[to], turn = final && to === a.p.to ? TAU * p : 0;
+        for (let g = 4; g; g--) { // a faint trail
+          const e = glide(1 + since / a.slide - g * 0.05);
+          if (p - e < 0.015) continue;
+          ctx.globalAlpha = 0.2 * (1 - g / 5);
+          piece(code, x0 + (x1 - x0) * e, y0 + (y1 - y0) * e, 1, final && to === a.p.to ? TAU * e : 0);
+        }
+        ctx.globalAlpha = 1;
+        piece(code, x0 + (x1 - x0) * p, y0 + (y1 - y0) * p, 1 + (final ? 0.4 : 0.12) * Math.sin(Math.PI * p), turn);
+      }
+
+      screen();
+      if (a && since > 0 && OOPS[a.p.mark] && !held) { // mistakes stain the whole picture
+        ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = 0.75 * OOPS[a.p.mark] * Math.exp(-since * 2.4);
+        ctx.fillStyle = a.color; ctx.fillRect(0, 0, W, H);
+        ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+      }
+      if (dark) {
+        ctx.globalAlpha = 0.42 * dark; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
+      }
+      if (held) {
+        const [x, y] = put(a.tx, a.ty), R = Math.hypot(W, H);
+        ctx.globalCompositeOperation = 'screen';
+        ctx.globalAlpha = held * (0.03 + 0.36 * kick); ctx.fillStyle = a.color; ctx.fillRect(0, 0, W, H);
+        ctx.globalAlpha = held * (0.22 + 0.55 * kick); ctx.drawImage(fog(a.color), x - R * 0.5, y - R * 0.5, R, R);
+        ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+        world(); // the star of the show, back at full brightness
+        square(a.tx, a.ty, a.color, held, 0.8 + 0.2 * kick);
+        square(a.tx, a.ty, '#ffffff', 0.5 * kick * held, 0);
+        ctx.globalAlpha = held; piece(board[a.p.to], a.tx, a.ty, 1 + 0.1 * kick); ctx.globalAlpha = 1;
+        screen();
+      }
+
+      // Sparks thrown out by captures and rated moves.
+      if (a && since > 0 && (a.took || a.star || a.p.mark)) {
+        const f = (held ? q * beat : since) / 0.75, many = a.star ? 26 : a.took ? 20 : 10;
+        if (f < 1) {
+          const [x, y] = put(a.tx, a.ty);
+          for (let i = 0; i < many; i++) {
+            const w = wobble(k * 31 + i + Math.floor(b) * 7) * TAU, d = z * (0.45 + 1.25 * wobble(k * 17 + i * 3)) * ease(f);
+            ctx.globalAlpha = (1 - f) * 0.95; ctx.fillStyle = i % 3 ? a.color : '#fff';
+            ctx.beginPath(); ctx.arc(x + Math.cos(w) * d, y + Math.sin(w) * d + z * 0.25 * f * f, z * (0.018 + 0.035 * wobble(i * 7)) * (1 - 0.5 * f), 0, 7); ctx.fill();
+          }
+          ctx.globalAlpha = 1;
+        }
+      }
+
+      const corner = (o, r) => { const [x, y] = put(o.tx + 0.48, o.ty - 0.48); return [clamp(x, r * 1.2, W - r * 1.2), clamp(y, r * 1.2, H - r * 1.2)]; };
+      if (old && old.p.mark && fade > 0) { const r = z * 0.2 * fade; badge(ctx, old, ...corner(old, r), r, 0); }
+      if (a && a.p.mark && since > 0) {
+        const f = clamp(since / 0.28, 0, 1), pop = f < 1 ? Math.sin(f * Math.PI * 0.62) / Math.sin(0.62 * Math.PI) : 1, r = z * (a.star ? 0.24 : 0.2) * pop * (1 + 0.12 * kick);
+        const [x, y] = corner(a, r), ring = held ? q : since / 0.45;
+        if (ring < 1) {
+          ctx.beginPath(); ctx.arc(x, y, r * (1.1 + 1.5 * ease(ring)), 0, 7);
+          ctx.lineWidth = r * 0.22 * (1 - ring) + 1; ctx.strokeStyle = held ? '#fff' : a.color; ctx.globalAlpha = 0.9 * (1 - ring); ctx.stroke(); ctx.globalAlpha = 1;
+        }
+        badge(ctx, a, x, y, r, held ? kick : 0);
+      }
+      dust(ctx, t, 0.35 + 0.55 * dark);
+      ctx.drawImage(edges, 0, 0, W, H);
+
+      if (a && a.star && since > 0 && since < 0.7) { // the flash as it lands
+        const [x, y] = put(a.tx, a.ty), R = Math.hypot(W, H) * 1.3, f = Math.exp(-since * 8);
+        ctx.globalAlpha = f; ctx.drawImage(fog('#ffffff'), x - R / 2, y - R / 2, R, R);
+        ctx.globalAlpha = 0.55 * f * f; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
+      }
+      const next = k < n ? acts[k] : null; // and a softer one back to daylight
+      if (held && next) { const f = clamp(1 - Math.abs(t - leave[k]) / 0.14, 0, 1); ctx.globalAlpha = 0.6 * f; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+    }
+
+    function behind(ctx, t, shade) {
+      const R = Math.hypot(W, H) * 1.12;
+      ctx.save(); ctx.translate(W / 2, H / 2); ctx.rotate(0.42 - 0.05 * t); ctx.scale(1 + 0.02 * t, 1 + 0.02 * t);
+      ctx.imageSmoothingQuality = 'high'; ctx.drawImage(backdrop, -R / 2, -R / 2, R, R); ctx.restore();
+      ctx.fillStyle = shade; ctx.fillRect(0, 0, W, H);
+    }
+
+    // The two players, side by side. u: 0 to 1 as they arrive, v: 0 to 1 as they leave.
+    const tall = H > W * 1.3, size = tall ? W * 0.52 : Math.min(W * 0.4, H * 0.5), midY = H * (tall ? 0.47 : 0.55), topY = H * (tall ? 0.15 : 0.13);
+    function versus(ctx, t, u, v) {
+      ctx.save();
+      ctx.globalAlpha = 1 - v;
+      for (const c of [0, 1]) {
+        const x = W * (c ? 0.75 : 0.25), dir = c ? 1 : -1, tint = c ? '#2d6cff' : '#19e3d6';
+        ctx.save();
+        ctx.beginPath(); ctx.rect(c ? W / 2 : 0, 0, W / 2, H); ctx.clip();
+        ctx.translate(dir * v * v * W * 0.5, 0);
+        behind(ctx, t, c ? 'rgba(10,11,16,0.8)' : T.dark + '6b');
+        const R = size * 1.5;
+        ctx.globalAlpha = (1 - v) * 0.8 * u; ctx.drawImage(fog(tint), x - R / 2, midY - R / 2, R, R); ctx.globalAlpha = 1 - v;
+        const e = ease(u), s = size * (0.94 + 0.02 * t);
+        ctx.drawImage(kings[c], x - s / 2, midY - s / 2 + (1 - e) * H * 0.55, s, s);
+        ctx.fillStyle = c ? '#b9bac2' : '#fff'; ctx.textAlign = 'center'; ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = U * 2;
+        const words = game.names[c].toUpperCase().trim().split(/\s+/), cut = Math.ceil(words.length / 2);
+        const lines = words.length > 1 ? [words.slice(0, cut).join(' '), words.slice(cut).join(' ')] : words, y0 = topY - (1 - e) * H * 0.3;
+        lines.forEach((l, i) => fitted(ctx, l, x, y0 + i * U * 7, U * 6.4, W / 2 - U * 6));
+        const elo = String(game.elos[c] || '');
+        if (elo) fitted(ctx, /^-?\d+$/.test(elo) ? elo + ' ELO' : elo.toUpperCase(), x, y0 + lines.length * U * 7 - U * 1.6, U * 3.4, W / 2 - U * 6);
+        ctx.restore();
+      }
+      ctx.fillStyle = '#fff'; ctx.globalAlpha = (1 - v) * 0.9;
+      const line = H * ease(u); ctx.fillRect(W / 2 - U * 0.25, (H - line) / 2, U * 0.5, line);
+      ctx.textAlign = 'center'; ctx.globalAlpha = (1 - v) * clamp(u * 2 - 1, 0, 1);
+      const y = H * (tall ? 0.8 : 0.92);
+      ctx.fillStyle = '#e8e8ee'; ctx.shadowColor = 'rgba(0,0,0,0.8)'; ctx.shadowBlur = U * 2; fitted(ctx, 'GAME HIGHLIGHT', W / 2, y - U * 6.4, U * 3, W * 0.8);
+      ctx.fillStyle = '#5ff5ec'; ctx.shadowColor = '#19e3d6'; ctx.shadowBlur = U * 3.5; fitted(ctx, (game.sub || 'Cosmic Chess').toUpperCase(), W / 2, y, U * 5.4, W * 0.88);
+      ctx.restore();
+    }
+
+    // The result, after the last big moment. e: seconds since it began.
+    function result(ctx, t, e) {
+      const R = game.result, won = R.winner, color = won < 0 || won == null ? '#9aa6c9' : acts[last] ? acts[last].color : GOLD, u = ease(clamp((e - 0.15) / 0.5, 0, 1));
+      ctx.save();
+      behind(ctx, e, 'rgba(8,9,12,0.84)');
+      const cy = H * (tall ? 0.36 : 0.3), s = Math.min(W, H) * (tall ? 0.6 : 0.42) * (0.9 + 0.1 * u + 0.015 * e), F = s * 2.1;
+      ctx.globalAlpha = 0.75; ctx.drawImage(fog(color), W / 2 - F / 2, cy - F / 2, F, F); ctx.globalAlpha = 1;
+      if (won >= 0) ctx.drawImage(kings[won], W / 2 - s / 2, cy - s / 2, s, s);
+      else for (const c of [0, 1]) ctx.drawImage(kings[c], W / 2 - s * (c ? 0 : 0.9), cy - s * 0.45, s * 0.9, s * 0.9);
+      dust(ctx, t, 0.8);
+      ctx.globalAlpha = u; ctx.textAlign = 'center'; ctx.fillStyle = '#fff'; ctx.shadowColor = color; ctx.shadowBlur = U * 4;
+      const y = H * (tall ? 0.6 : 0.64) + (1 - u) * U * 6;
+      fitted(ctx, R.title.toUpperCase(), W / 2, y, U * 9, W * 0.88);
+      ctx.shadowBlur = 0; ctx.fillStyle = '#c9cad3'; fitted(ctx, R.sub.toUpperCase(), W / 2, y + U * 6, U * 3.2, W * 0.88);
+      if (R.acc) {
+        ctx.fillStyle = '#9a9ba6'; fitted(ctx, 'ACCURACY', W / 2, y + U * 16.5, U * 2.6, W * 0.3);
+        [0, 1].forEach(c => {
+          const x = W / 2 + (c ? 1 : -1) * Math.min(W * 0.3, U * 34);
+          ctx.fillStyle = '#fff'; fitted(ctx, String(R.acc[c]), x, y + U * 17.5, U * 7, W * 0.3);
+          ctx.fillStyle = '#9a9ba6'; fitted(ctx, game.names[c].toUpperCase(), x, y + U * 21.5, U * 2.6, W * 0.32);
+        });
+      }
+      ctx.restore();
+      const flash = clamp(1 - e / 0.45, 0, 1);
+      if (flash) { ctx.globalAlpha = flash; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+      const end = clamp((e - (time.total - time.outro - 0.5)) / 0.45, 0, 1);
+      if (end) { ctx.globalAlpha = end; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+    }
+
+    const opened = n ? leave[0] : time.drop; // when the players give way to the board
+    function draw(ctx, s) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.textBaseline = 'alphabetic';
+      if (s.wide) { versus(ctx, 1.5, 1, 0); return; } // the still picture in the clip window
+      if (s.t >= time.outro) { result(ctx, s.t, s.t - time.outro); return; }
+      if (s.t > opened - 0.4) play(ctx, s);
+      if (s.t < opened) versus(ctx, s.t, clamp(s.t / 0.7, 0, 1), clamp((s.t - opened + 0.4) / 0.4, 0, 1));
+      const up = clamp((time.outro - s.t) / 0.15, 0, 1);
+      if (up < 1) { ctx.globalAlpha = 1 - up; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+    }
+    const hits = acts.flatMap((a, i) => (a.star || OOPS[a.p.mark] === 1 ? [{ t: a.land, big: i === last }] : []));
+    const sound = { seconds: time.total, drop: time.drop, lands: time.lands, kinds: game.plies.map(p => p.kind), hits };
+    return { W, H, fps: 60, time, sound, at, draw, plies: game.plies };
   }
 
   function layout(shape, W, H, hasEval) {
