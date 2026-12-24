@@ -1,46 +1,60 @@
 /* Cosmic Chess clips: draws a game on a canvas frame by frame and saves it as an MP4 video. */
 const CosmicClip = (() => {
   'use strict';
-  const FPS = 30, RATE = 48000;
+  const RATE = 48000;
   const FONT = '"Segoe UI", system-ui, -apple-system, Roboto, sans-serif';
   const SHAPES = { tall: [1080, 1920], square: [1080, 1080], wide: [1920, 1080] };
   const STEP = { slow: 1.8, normal: 1.1, fast: 0.6 }; // seconds a move stays on screen
-  const INTRO = 1.4, OUTRO = 3.4, SLIDE = 0.24;
+  const INTRO = 1.4, OUTRO = 3.4;
   const MARK_COLOR = {
     spectacular: '#3ccfa6', brilliant: '#1fb5c4', great: '#5a7dff', best: '#58a83a', excellent: '#7cbd45', good: '#8b9a70',
     book: '#a47b58', forced: '#858aa8', inaccuracy: '#e3b11f', mistake: '#ee8526', blunder: '#e2423a', catastrophe: '#7a0d13',
   };
   const BOOK_PATH = 'M1.5 3.2C3.6 2.3 5.8 2.4 7.5 4v9.6c-1.7-1.4-3.9-1.6-6-.8zM14.5 3.2c-2.1-.9-4.3-.8-6 .8v9.6c1.7-1.4 3.9-1.6 6-.8z';
+  const TAU = Math.PI * 2;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const ease = p => 1 - Math.pow(1 - clamp(p, 0, 1), 3);
+  // Slow start, fast middle, slow finish: how the pieces and the camera move.
+  const glide = p => { p = clamp(p, 0, 1); return p < 0.5 ? 8 * p ** 4 : 1 - 8 * (1 - p) ** 4; };
+  const wobble = n => { const x = Math.sin(n * 127.1) * 43758.5453; return x - Math.floor(x); }; // repeatable "random" 0–1
   const aborted = () => new DOMException('Cancelled', 'AbortError');
 
   // ---------------- Timeline ----------------
-  // Seconds at which each move starts, and the total length. Rated highlights stay up a little longer.
-  function timeline(plies, speed) {
-    const step = STEP[speed] || STEP.normal, starts = [];
-    let t = INTRO;
+  // When each move starts and lands. With music (`bpm`) every piece lands on a beat, the first one on the drop.
+  // Rated highlights stay up longer; in an edit the last move also gets a slow, dramatic slide.
+  function timeline(plies, { speed = 'normal', bpm = 0, edit = false } = {}) {
+    const beat = 60 / (bpm || 1);
+    // Normal speed is the 1, 2 or 4 beats closest to a second; slow and fast are twice and half that.
+    const normal = beat * Math.pow(2, Math.round(Math.log2(1 / beat))), step = bpm
+      ? normal * { slow: 2, normal: 1, fast: 0.5 }[speed] : STEP[speed] || STEP.normal;
+    const starts = [], lands = [], slides = [], n = plies.length, drop = bpm ? 4 * beat : INTRO + 0.3;
+    let t = drop;
     plies.forEach((p, i) => {
-      starts.push(t);
-      const big = { spectacular: 0.6, brilliant: 0.6, great: 0.35, mistake: 0.35, blunder: 0.6, catastrophe: 0.6 }[p.mark] || 0;
-      t += step * (1 + big) + (i === plies.length - 1 ? 1.2 : 0);
+      const last = i === n - 1;
+      if (last && edit && i) t += bpm ? 2 * beat : 0.7;
+      const gap = i ? t - lands[i - 1] : t;
+      const slide = clamp(gap * 0.62, 0.24, last && edit ? 1.05 : 0.62);
+      lands.push(t); slides.push(slide); starts.push(t - slide);
+      const big = { spectacular: 1, brilliant: 1, great: 0.5, mistake: 0.5, blunder: 1, catastrophe: 1 }[p.mark] || 0;
+      t += step + (bpm ? (big === 1 ? 2 * beat : 0) : big * 0.6 * step);
     });
-    return { starts, outro: t, total: t + OUTRO };
+    const done = n ? lands[n - 1] : drop, outro = n ? done + (bpm ? Math.max(4 * beat, 1.8) : 2.2) : drop;
+    return { starts, lands, slides, drop, beat: bpm ? beat : 0, outro, total: outro + OUTRO };
   }
 
   // ---------------- Drawing ----------------
   // game: { boards: [squares after 0, 1, 2… moves], plies: [{ from, to, slides, check, san, no, color, mark, cp, clock, kind }],
   //         startCheck, names, elos, clocks, title, sub, result: { title, sub, acc } }
-  // look: { theme, shape, flipped, marks: { cls: { sym, label } }, art(type, color) -> svg text, C }
+  // look: { theme, shape, flipped, speed, bpm, edit, marks: { cls: { sym, label } }, art(type, color) -> svg text }
   async function scene(game, look) {
-    const { theme: T, C } = look, V = T.video;
+    const { theme: T, edit } = look, V = T.video;
     const [W, H] = SHAPES[look.shape];
     const rated = game.plies.some(p => p.mark), hasEval = game.plies.some(p => p.cp != null);
     const L = layout(look.shape, W, H, hasEval);
-    const time = timeline(game.plies, look.speed);
+    const time = timeline(game.plies, look);
 
     // Every piece once, at board size and at the small "captured" size.
-    const load = (svg, size, glow) => new Promise((ok, bad) => {
+    const load = (svg, size, { glow = false, pad = 0 } = {}) => new Promise((ok, bad) => {
       const img = new Image();
       img.onload = () => {
         const c = document.createElement('canvas');
@@ -48,16 +62,18 @@ const CosmicClip = (() => {
         const x = c.getContext('2d');
         // Small black pieces get a light edge so they show up on the dark background.
         if (glow) { x.shadowColor = 'rgba(235,230,245,0.95)'; x.shadowBlur = 3; x.drawImage(img, 0, 0, size, size); }
-        x.drawImage(img, 0, 0, size, size);
+        else if (pad) { x.shadowColor = 'rgba(10,6,25,0.42)'; x.shadowBlur = 5 * SHARP; x.shadowOffsetY = 4 * SHARP; }
+        x.drawImage(img, pad, pad, size - 2 * pad, size - 2 * pad);
         ok(c);
       };
       img.onerror = () => bad(new Error('A chess piece could not be drawn.'));
       img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
     });
     const big = {}, small = {}, sq = L.board / 8, pSize = Math.round(sq * 0.88);
+    const SHARP = edit ? 1.6 : 1, PAD = 14; // pieces are kept larger than drawn, for when the camera is close
     await Promise.all([0, 1].flatMap(color => [1, 2, 3, 4, 5, 6].map(async type => {
       const code = (color << 3) | type, svg = look.art(type, color);
-      [big[code], small[code]] = await Promise.all([load(svg, pSize), load(svg, 34, color === 1)]);
+      [big[code], small[code]] = await Promise.all([load(svg, Math.round((pSize + 2 * PAD) * SHARP), { pad: PAD * SHARP }), load(svg, 34, { glow: color === 1 })]);
     })));
 
     const xy = s => { const d = look.flipped ? 63 - s : s; return [L.bx + (d & 7) * sq, L.by + (d >> 3) * sq]; };
@@ -226,7 +242,7 @@ const CosmicClip = (() => {
       ctx.globalAlpha = a * 0.45; ctx.fillStyle = '#000'; ctx.fillRect(L.bx, L.by, L.board, L.board);
       ctx.globalAlpha = a;
       round(ctx, x, y, bw, bh, 3 * u, V.card);
-      ctx.lineWidth = 2; ctx.strokeStyle = V.muted; ctx.globalAlpha = a * 0.5; ctx.stroke(); ctx.globalAlpha = a;
+      ctx.lineWidth = edit ? 5 : 2; ctx.strokeStyle = edit ? V.glow : V.muted; ctx.globalAlpha = a * (edit ? 0.9 : 0.5); ctx.stroke(); ctx.globalAlpha = a;
       ctx.textAlign = 'center'; ctx.fillStyle = V.text; font(ctx, 6.4 * u, 800);
       text(ctx, R.title, cx, y + 13 * u, bw - 8 * u);
       ctx.fillStyle = V.muted; font(ctx, 3.8 * u, 500);
@@ -243,65 +259,199 @@ const CosmicClip = (() => {
     }
 
     // What the video shows at time t. `key` stays the same while nothing on screen changes.
+    // k: moves started, p: how far the current piece has travelled, since: seconds after it landed (below 0 while moving).
     function at(t) {
       let k = 0;
       while (k < time.starts.length && time.starts[k] <= t + 1e-6) k++;
-      const age = k ? t - time.starts[k - 1] : t, out = clamp((t - time.outro) / 0.35, 0, 1);
-      const moving = k > 0 && age < 0.6;
-      return { k, age, out, key: moving || (out > 0 && out < 1) ? null : `${k}/${out}` };
+      const slide = k ? time.slides[k - 1] : 1, since = k ? t - time.lands[k - 1] : 9;
+      const out = clamp((t - time.outro) / 0.35, 0, 1), still = k === 0 || since > 0.6;
+      return { t, k, slide, p: k ? glide(1 + since / slide) : 1, since, out, key: !edit && still && (out === 0 || out === 1) ? `${k}/${out}` : null };
     }
 
-    function draw(ctx, s) {
-      const { k, age } = s, ply = k ? game.plies[k - 1] : null;
-      const p = ease(age / SLIDE);
-      ctx.drawImage(base, 0, 0);
+    // ---- Edit effects ----
+    const HYPE = { spectacular: 1, brilliant: 1, great: 0.55, mistake: 0.45, blunder: 1, catastrophe: 1 };
+    const BAD = { mistake: 1, blunder: 1, catastrophe: 1 };
+    // How strongly each move hits, 0 to 1: a quiet move, a capture, a check, a highlight, the last move.
+    const power = game.plies.map((p, i) => Math.max(HYPE[p.mark] || 0, p.kind === 'check' ? 0.4 : 0, p.kind === 'cap' ? 0.3 : 0.06,
+      i === game.plies.length - 1 ? 1 : 0));
+    const views = [{ z: 1, x: L.board / 2, y: L.board / 2 }, ...game.plies.map((p, i) => {
+      const [x, y] = xy(p.to), f = power[i];
+      return { z: i === game.plies.length - 1 ? 1.6 : 1.06 + f * 0.36, x: x - L.bx + sq / 2, y: y - L.by + sq / 2 };
+    })];
+    // The camera looks at one part of the board and never past its edges.
+    function camera(s) {
+      const a = views[Math.max(0, s.k - 1)], b = views[s.k], back = s.wide ? 1 : glide(s.out);
+      let z = a.z + (b.z - a.z) * s.p;
+      if (!s.k) z = 1 + 0.22 * (1 - glide(s.t / Math.max(0.5, time.drop - time.slides[0] || 1)));
+      // A kick on landing, then a slow creep in, let go of while the next piece moves.
+      const extra = q => 0.05 * Math.exp(-q * 7) + Math.min(0.04, q * 0.02);
+      if (s.k && s.since > 0) z += extra(s.since);
+      else if (s.k > 1) z += extra(time.starts[s.k - 1] - time.lands[s.k - 2]) * (1 - s.p);
+      z += (1 - z) * back;
+      const half = L.board / 2 / z, x = a.x + (b.x - a.x) * s.p, y = a.y + (b.y - a.y) * s.p;
+      return { z, x: clamp(x, half, L.board - half), y: clamp(y, half, L.board - half) };
+    }
+    const pulse = t => (time.beat && t >= time.drop - 0.001 ? Math.exp((-6 * ((t - time.drop) % time.beat)) / Math.max(0.4, time.beat)) : 0);
+    const shade = document.createElement('canvas');
+    if (edit) {
+      shade.width = W; shade.height = H;
+      const x = shade.getContext('2d'), g = x.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.5, W / 2, H / 2, Math.hypot(W, H) * 0.56);
+      g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.55)');
+      x.fillStyle = g; x.fillRect(0, 0, W, H);
+    }
+
+    function boardLayer(ctx, s) {
+      const { k, p, since, slide } = s, ply = k ? game.plies[k - 1] : null, moving = ply && p < 1;
       if (ply) {
         ctx.fillStyle = T.last;
         for (const q of [ply.from, ply.to]) { const [x, y] = xy(q); ctx.fillRect(x, y, sq, sq); }
       }
-      const check = ply ? ply.check : game.startCheck;
+      const check = !ply ? game.startCheck : moving ? -1 : ply.check;
       if (check >= 0) {
         const [x, y] = xy(check), g = ctx.createRadialGradient(x + sq / 2, y + sq / 2, 0, x + sq / 2, y + sq / 2, sq * 0.7);
         g.addColorStop(0, 'rgba(255,60,60,0.95)'); g.addColorStop(0.45, 'rgba(255,60,60,0.5)'); g.addColorStop(0.75, 'rgba(255,60,60,0)');
         ctx.fillStyle = g; ctx.fillRect(x, y, sq, sq);
       }
-      const slides = new Map(ply && p < 1 ? ply.slides : []), later = [];
-      const put = (code, x, y) => {
-        ctx.save();
-        ctx.shadowColor = 'rgba(10,6,25,0.4)'; ctx.shadowBlur = 5; ctx.shadowOffsetY = 4;
-        ctx.drawImage(big[code], x + (sq - pSize) / 2, y + (sq - pSize) / 2);
-        ctx.restore();
+      const slides = new Map(moving ? ply.slides : []), before = k ? game.boards[k - 1] : null, board = game.boards[k];
+      const put = (code, x, y, grow = 1) => {
+        const d = (pSize + 2 * PAD) * grow, o = (sq - d) / 2;
+        ctx.drawImage(big[code], x + o, y + o, d, d);
       };
-      const board = game.boards[k];
-      for (let q = 0; q < 64; q++) {
-        if (!board[q]) continue;
-        if (slides.has(q)) { later.push(q); continue; }
-        put(board[q], ...xy(q));
-      }
+      for (let q = 0; q < 64; q++) if (board[q] && !slides.has(q)) put(board[q], ...xy(q));
       // The piece being taken stays until the capturing piece arrives.
-      if (ply && p < 0.75 && game.boards[k - 1][ply.to]) put(game.boards[k - 1][ply.to], ...xy(ply.to));
-      for (const q of later) {
-        const [x0, y0] = xy(slides.get(q)), [x1, y1] = xy(q);
-        // A pawn stays a pawn until it lands on its promotion square.
-        put(game.boards[k - 1][slides.get(q)] || board[q], x0 + (x1 - x0) * p, y0 + (y1 - y0) * p);
+      if (moving && p < 0.86 && before[ply.to]) put(before[ply.to], ...xy(ply.to));
+      if (edit && ply && since > 0 && since < 0.7 && before[ply.to]) shatter(ctx, ply, before[ply.to], since);
+      for (const [q, from] of slides) {
+        const [x0, y0] = xy(from), [x1, y1] = xy(q), code = before[from] || board[q]; // a pawn stays a pawn until it promotes
+        const spot = e => [x0 + (x1 - x0) * e, y0 + (y1 - y0) * e];
+        if (edit) { // a fading trail behind the piece
+          for (let g = 6; g; g--) {
+            const e = glide(1 + since / slide - g * 0.045);
+            if (p - e < 0.012) continue;
+            ctx.globalAlpha = 0.26 * (1 - g / 7);
+            put(code, ...spot(e));
+          }
+          ctx.globalAlpha = 1;
+        }
+        put(code, ...spot(p), edit ? 1 + 0.14 * Math.sin(Math.PI * p) : 1); // lifts a little on the way
       }
-      if (ply && ply.mark) {
-        const b = clamp((age - SLIDE) / 0.3, 0, 1), pop = b < 1 ? Math.sin(b * Math.PI * 0.62) / Math.sin(0.62 * Math.PI) : 1;
+      if (edit && ply && since > 0 && since < 0.5 && power[k - 1] >= 0.3) {
+        const [x, y] = xy(ply.to), f = since / 0.5;
+        ctx.beginPath(); ctx.arc(x + sq / 2, y + sq / 2, sq * (0.45 + 1.5 * ease(f)), 0, 7);
+        ctx.lineWidth = sq * 0.13 * (1 - f); ctx.strokeStyle = ply.mark && HYPE[ply.mark] ? MARK_COLOR[ply.mark] : '#fff';
+        ctx.globalAlpha = 0.85 * (1 - f); ctx.stroke(); ctx.globalAlpha = 1;
+      }
+      if (ply && ply.mark && since > 0) {
+        const b = clamp(since / 0.3, 0, 1), pop = b < 1 ? Math.sin(b * Math.PI * 0.62) / Math.sin(0.62 * Math.PI) : 1;
         const [x, y] = xy(ply.to);
         badge(ctx, ply.mark, clamp(x + sq * 0.84, L.bx, L.bx + L.board - sq * 0.2), Math.max(y + sq * 0.16, L.by + sq * 0.2), sq * 0.19 * pop, true);
       }
+    }
+
+    // Bits of the captured piece flying off.
+    function shatter(ctx, ply, code, since) {
+      const [x, y] = xy(ply.to), f = since / 0.7, colors = T[code >> 3 ? 'b' : 'w'];
+      for (let i = 0; i < 20; i++) {
+        const a = wobble(ply.to * 31 + i) * TAU, v = sq * (0.8 + 2.4 * wobble(ply.from * 17 + i * 3)), size = sq * (0.05 + 0.09 * wobble(i * 7 + 1));
+        ctx.save();
+        ctx.translate(x + sq / 2 + Math.cos(a) * v * ease(f), y + sq / 2 + Math.sin(a) * v * ease(f) + sq * 1.3 * f * f);
+        ctx.rotate(a + f * 9 * (wobble(i) - 0.5));
+        ctx.globalAlpha = 1 - f;
+        ctx.fillStyle = colors[0][i % 2]; ctx.strokeStyle = colors[1]; ctx.lineWidth = 2;
+        ctx.fillRect(-size / 2, -size / 2, size, size); ctx.strokeRect(-size / 2, -size / 2, size, size);
+        ctx.restore();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // Big slanted words over the board on the moments that matter.
+    function slam(ctx, s) {
+      const ply = s.k ? game.plies[s.k - 1] : null, last = s.k === game.plies.length;
+      if (!ply || s.since <= 0) return;
+      const word = last && game.mate ? 'CHECKMATE' : HYPE[ply.mark] ? look.marks[ply.mark].label.toUpperCase() : '';
+      const a = clamp((last ? 1.5 : 0.95) - s.since, 0, 0.2) * 5 * (1 - s.out);
+      if (!word || a <= 0) return;
+      ctx.save();
+      ctx.globalAlpha = a * clamp(s.since / 0.06, 0, 1);
+      // Keep clear of the square the piece landed on.
+      const low = views[s.k].y < L.board * 0.55;
+      ctx.translate(L.bx + L.board / 2, L.by + L.board * (low ? 0.86 : 0.2));
+      ctx.rotate(-0.05);
+      const z = 1 + 1.1 * Math.exp(-s.since * 16) + 0.03 * s.since;
+      ctx.scale(z, z);
+      ctx.textAlign = 'center'; ctx.lineJoin = 'round';
+      let size = L.board * 0.135;
+      ctx.font = `italic 900 ${size}px ${FONT}`;
+      size *= Math.min(1, (L.board * 0.86) / ctx.measureText(word).width);
+      ctx.font = `italic 900 ${size}px ${FONT}`;
+      ctx.lineWidth = size * 0.2; ctx.strokeStyle = 'rgba(8,6,16,0.92)'; ctx.strokeText(word, 0, 0);
+      ctx.fillStyle = last && game.mate ? '#fff' : MARK_COLOR[ply.mark]; ctx.fillText(word, 0, 0);
+      ctx.restore();
+    }
+
+    function draw(ctx, s) {
+      const { k, since } = s, ply = k ? game.plies[k - 1] : null, f = ply ? power[k - 1] : 0, hit = edit && ply && since > 0;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(base, 0, 0);
+      if (hit && f >= 0.3) { // shake
+        const amp = 24 * f * Math.exp(-since * 9), n = Math.floor(s.t * 30), j = s.t * 30 - n, ax = i => wobble(i) * 2 - 1;
+        ctx.translate(amp * (ax(n) * (1 - j) + ax(n + 1) * j), amp * (ax(n + 500) * (1 - j) + ax(n + 501) * j));
+      }
+      if (edit) {
+        const beat = pulse(s.t), c = camera(s);
+        ctx.save(); // glow that beats with the music
+        ctx.shadowColor = ply && HYPE[ply.mark] && since > 0 ? MARK_COLOR[ply.mark] : V.glow; ctx.shadowBlur = 30 + 60 * beat;
+        ctx.globalAlpha = 0.35 + 0.65 * beat; ctx.fillStyle = ctx.shadowColor;
+        ctx.fillRect(L.bx - 3, L.by - 3, L.board + 6, L.board + 6);
+        ctx.restore();
+        ctx.save();
+        ctx.beginPath(); ctx.rect(L.bx, L.by, L.board, L.board); ctx.clip();
+        ctx.translate(L.bx + L.board / 2, L.by + L.board / 2); ctx.scale(c.z, c.z); ctx.translate(-L.bx - c.x, -L.by - c.y);
+        ctx.drawImage(base, L.bx, L.by, L.board, L.board, L.bx, L.by, L.board, L.board);
+        boardLayer(ctx, s);
+        ctx.restore();
+      } else boardLayer(ctx, s);
       if (hasEval) {
         const cur = ply ? ply.cp : 0, prev = k > 1 ? game.plies[k - 2].cp : 0;
-        evalBar(ctx, prev + (cur - prev) * ease(age / 0.5));
+        evalBar(ctx, prev + (cur - prev) * glide((since + 0.15) / 0.55));
       }
       bar(ctx, look.flipped ? 0 : 1, L.by - L.barGap - L.barH, k);
       bar(ctx, look.flipped ? 1 : 0, L.by + L.board + L.barGap, k);
       moveList(ctx, k);
-      caption(ctx, k);
+      if (L.caption) {
+        const z = hit ? 1 + 0.16 * Math.exp(-since * 11) : 1;
+        ctx.save();
+        ctx.translate(L.caption.x, L.caption.y); ctx.scale(z, z); ctx.translate(-L.caption.x, -L.caption.y);
+        caption(ctx, k);
+        ctx.restore();
+      }
+      if (edit) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(shade, 0, 0);
+        slam(ctx, s);
+        if (hit && f >= 0.45 && since < 0.45) { // flash
+          ctx.globalAlpha = 0.6 * f * Math.exp(-since * 11);
+          ctx.fillStyle = BAD[ply.mark] ? '#ff2230' : '#fff';
+          ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
+        }
+        if (hit && since < 0.2 && f >= 0.9) { // torn strips
+          for (let i = 0; i < 9; i++) {
+            const n = Math.floor(s.t * 30) * 13 + i, y = Math.floor(wobble(n) * H), h = Math.floor(12 + wobble(n + 3) * H * 0.05);
+            ctx.drawImage(ctx.canvas, 0, y, W, Math.min(h, H - y), (wobble(n + 7) - 0.5) * W * 0.16 * (1 - since / 0.2), y, W, Math.min(h, H - y));
+          }
+        }
+      }
       outro(ctx, s.out);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
     }
 
-    return { W, H, time, rated, at, draw, plies: game.plies };
+    // The moments the music should hit hardest, and the hush before the last move.
+    const hits = edit ? game.plies.flatMap((p, i) => (power[i] >= 0.9 ? [{ t: time.lands[i], big: i === game.plies.length - 1 }] : [])) : [];
+    const n = game.plies.length, sound = {
+      seconds: time.total, drop: time.drop, lands: time.lands, kinds: game.plies.map(p => p.kind), hits,
+      hush: edit && n > 1 ? [time.lands[n - 1] - Math.min(1, time.slides[n - 1] * 0.9), time.lands[n - 1] - 0.01] : null,
+    };
+    return { W, H, fps: edit ? 60 : 30, time, sound, at, draw, plies: game.plies };
   }
 
   function layout(shape, W, H, hasEval) {
@@ -330,25 +480,12 @@ const CosmicClip = (() => {
   }
 
   // ---------------- Sound ----------------
-  function soundTrack(sc) {
-    const out = new Float32Array(Math.ceil(sc.time.total * RATE));
-    sc.plies.forEach((p, i) => {
-      const f = { move: 340, cap: 210, check: 560, end: 260 }[p.kind], len = p.kind === 'end' ? 0.5 : 0.13;
-      const from = Math.round((sc.time.starts[i] + 0.12) * RATE), n = Math.round(len * RATE);
-      for (let j = 0; j < n && from + j < out.length; j++) {
-        const t = j / RATE;
-        const amp = t < 0.006 ? 0.0001 * Math.pow(5000, t / 0.006) : 0.5 * Math.pow(0.0002, (t - 0.006) / (len - 0.006));
-        out[from + j] += amp * (2 / Math.PI) * Math.asin(Math.sin(2 * Math.PI * f * t));
-      }
-    });
-    return out;
-  }
-
-  async function encodeSound(sc, signal) {
-    const config = { codec: 'mp4a.40.2', sampleRate: RATE, numberOfChannels: 1, bitrate: 128000 };
+  // pcm: [left, right] at 48 kHz
+  async function encodeSound(pcm, signal) {
+    const config = { codec: 'mp4a.40.2', sampleRate: RATE, numberOfChannels: 2, bitrate: 192000 };
     try {
       if (typeof AudioEncoder === 'undefined' || !(await AudioEncoder.isConfigSupported(config)).supported) return null;
-      const pcm = soundTrack(sc), packets = [];
+      const packets = [], len = pcm[0].length;
       let desc = null, failed = null;
       const enc = new AudioEncoder({
         output: (c, meta) => {
@@ -359,10 +496,11 @@ const CosmicClip = (() => {
         error: e => { failed = e; },
       });
       enc.configure(config);
-      for (let i = 0; i < pcm.length && !failed; i += RATE) {
+      for (let i = 0; i < len && !failed; i += RATE) {
         if (signal && signal.aborted) { enc.close(); throw aborted(); }
-        const part = pcm.slice(i, i + RATE);
-        const a = new AudioData({ format: 'f32-planar', sampleRate: RATE, numberOfFrames: part.length, numberOfChannels: 1,
+        const n = Math.min(RATE, len - i), part = new Float32Array(n * 2);
+        part.set(pcm[0].subarray(i, i + n)); part.set(pcm[1].subarray(i, i + n), n);
+        const a = new AudioData({ format: 'f32-planar', sampleRate: RATE, numberOfFrames: n, numberOfChannels: 2,
           timestamp: Math.round((i / RATE) * 1e6), data: part });
         enc.encode(a); a.close();
       }
@@ -379,12 +517,12 @@ const CosmicClip = (() => {
   // Lets the page repaint and react between frames. Unlike a timer it isn't slowed down in the background.
   const breathe = () => new Promise(r => { const ch = new MessageChannel(); ch.port1.onmessage = () => { ch.port1.close(); r(); }; ch.port2.postMessage(0); });
 
-  async function videoConfigs(W, H) {
+  async function videoConfigs(W, H, fps) {
     if (typeof VideoEncoder === 'undefined') return [];
     const list = [];
     for (const hardwareAcceleration of ['no-preference', 'prefer-software']) {
-      for (const codec of ['avc1.640028', 'avc1.4d0028', 'avc1.42e028']) {
-        const cfg = { codec, width: W, height: H, bitrate: 7_000_000, framerate: FPS, hardwareAcceleration, avc: { format: 'avc' } };
+      for (const codec of fps > 30 ? ['avc1.64002a', 'avc1.4d002a'] : ['avc1.640028', 'avc1.4d0028', 'avc1.42e028']) {
+        const cfg = { codec, width: W, height: H, bitrate: fps > 30 ? 9_000_000 : 7_000_000, framerate: fps, hardwareAcceleration, avc: { format: 'avc' } };
         try { if ((await VideoEncoder.isConfigSupported(cfg)).supported) list.push(cfg); } catch { /* not this one */ }
       }
     }
@@ -392,7 +530,7 @@ const CosmicClip = (() => {
   }
 
   async function encodeVideo(sc, canvas, config, onProgress, signal) {
-    const total = Math.round(sc.time.total * FPS), frames = [], us = 1e6 / FPS;
+    const fps = config.framerate, total = Math.round(sc.time.total * fps), frames = [], us = 1e6 / fps;
     let meta = null, failed = null;
     const enc = new VideoEncoder({
       output: (c, m) => {
@@ -413,10 +551,10 @@ const CosmicClip = (() => {
       for (let i = 0; i < total; i++) {
         if (signal && signal.aborted) throw aborted();
         if (failed) throw failed;
-        const s = sc.at(i / FPS);
+        const s = sc.at(i / fps);
         if (!s.key || s.key !== shown) { sc.draw(ctx, s); shown = s.key; }
         const f = new VideoFrame(canvas, { timestamp: Math.round(i * us), duration: Math.round(us), alpha: 'discard' });
-        enc.encode(f, { keyFrame: i % (FPS * 2) === 0 });
+        enc.encode(f, { keyFrame: i % (fps * 2) === 0 });
         f.close();
         if (i % 6 === 0) { onProgress(i / total); await breathe(); }
         while (enc.encodeQueueSize > 10 && !failed && !(signal && signal.aborted)) await breathe();
@@ -424,17 +562,17 @@ const CosmicClip = (() => {
       await enc.flush();
       if (failed) throw failed;
       if (!meta || frames.length !== total || frames.some((f, i) => f.n !== i)) throw new Error('The video encoder skipped frames.');
-      return { frames, meta };
+      return { frames, meta, fps };
     } finally {
       if (enc.state !== 'closed') enc.close();
     }
   }
 
-  // Renders the whole clip. Returns { blob, sound }.
-  async function make(sc, { canvas, sound = true, onProgress = () => {}, signal } = {}) {
-    const configs = await videoConfigs(sc.W, sc.H);
+  // Renders the whole clip. pcm: its sound, [left, right], or null. Returns { blob, sound }.
+  async function make(sc, { canvas, pcm = null, onProgress = () => {}, signal } = {}) {
+    const configs = [...(sc.fps > 30 ? await videoConfigs(sc.W, sc.H, sc.fps) : []), ...await videoConfigs(sc.W, sc.H, 30)];
     if (!configs.length) throw new Error('This browser can\'t make MP4 videos. Use the Cosmic Chess app, or an up-to-date Chrome or Edge.');
-    const audio = sound ? await encodeSound(sc, signal) : null;
+    const audio = pcm ? await encodeSound(pcm, signal) : null;
     let err;
     for (const cfg of configs) {
       try {
@@ -465,7 +603,7 @@ const CosmicClip = (() => {
   const MATRIX = [0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000].flatMap(u32);
 
   function writeMp4(video, audio, W, H) {
-    const VT = FPS * 512; // time units per second of the video track
+    const FPS = video.fps, VT = FPS * 512; // time units per second of the video track
     const tracks = [{
       id: 1, kind: 'vide', samples: video.frames.map(f => f.data), scale: VT, delta: 512, perChunk: FPS,
       sync: video.frames.flatMap((f, i) => (f.key ? [[i + 1]] : [])),
@@ -482,8 +620,8 @@ const CosmicClip = (() => {
         id: 2, kind: 'soun', samples: audio.packets, scale: RATE, delta: 1024, perChunk: Math.round(RATE / 1024),
         entry: () => {
           const d = audio.desc, tag = (t, body) => [t, 0x80, 0x80, 0x80, body.length, ...body];
-          const dec = tag(4, [0x40, 0x15, 0, 0, 0, ...u32(128000), ...u32(128000), ...tag(5, [...d])]);
-          return box('mp4a', zeros(6), u16(1), zeros(8), u16(1), u16(16), zeros(4), u32(RATE * 65536),
+          const dec = tag(4, [0x40, 0x15, 0, 0, 0, ...u32(192000), ...u32(192000), ...tag(5, [...d])]);
+          return box('mp4a', zeros(6), u16(1), zeros(8), u16(2), u16(16), zeros(4), u32(RATE * 65536),
             full('esds', 0, 0, tag(3, [...u16(0), 0, ...dec, ...tag(6, [2])])));
         },
       });

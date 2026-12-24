@@ -1,6 +1,6 @@
 {
   "name": "cosmic-chess",
-  "version": "1.16.0",
+  "version": "1.17.0",
   "description": "Play chess against five computer bots, from beginner to expert.",
   "author": "Cosmic Chess",
   "license": "UNLICENSED",
@@ -22,6 +22,7 @@
       "styles.css",
       "engine.js",
       "clip.js",
+      "music.js",
       "app.js",
       "avatars/**",
       "build/icon.png"

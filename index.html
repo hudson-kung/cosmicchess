@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Cosmic Chess</title>
-  <meta name="claude:search" content="A chess game in the browser where you play against computer bots of five difficulty levels, from a beginner that blunders to a strong engine that searches deep. Drag or click pieces on a purple space-themed board that scales to fill the screen; every move gets a review marker such as brilliant, great, best, inaccuracy, mistake or blunder, with accuracy at the end. Supports castling, en passant, promotion, draws, undo, hints, board flip, fullscreen, Cosmic, Classical and Chess.com board styles, and turning a pasted PGN into a video clip of the game.">
+  <meta name="claude:search" content="A chess game in the browser where you play against computer bots of five difficulty levels, from a beginner that blunders to a strong engine that searches deep. Drag or click pieces on a purple space-themed board that scales to fill the screen; every move gets a review marker such as brilliant, great, best, inaccuracy, mistake or blunder, with accuracy at the end. Supports castling, en passant, promotion, draws, undo, hints, board flip, fullscreen, Cosmic, Classical and Chess.com board styles, and turning a pasted PGN into a video clip or phonk edit of the game, with a choice of music.">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -190,6 +190,19 @@
             <textarea id="clipPgn" rows="4" spellcheck="false" aria-label="Game PGN" placeholder="Paste a game's PGN here, for example one copied from chess.com"></textarea>
             <div class="pgn-err" id="clipErr" hidden></div>
           </div>
+          <h3>Style</h3>
+          <div class="seg" data-clip="style">
+            <button type="button" data-v="edit" title="Camera zooms, shakes and flashes on the beat">🔥 Edit</button>
+            <button type="button" data-v="clean" title="A calm replay of the game">Clean</button>
+          </div>
+          <h3>Music</h3>
+          <div class="tunes" id="tunes" role="group" aria-label="Music"></div>
+          <div class="song-from" id="songFrom" hidden>
+            <label for="songRange">The first move lands at <b id="songAt">0:00</b> in the song</label>
+            <input type="range" id="songRange" min="0" max="100" step="0.5">
+          </div>
+          <button type="button" class="small song-btn" id="songBtn">🎵 Use your own song</button>
+          <input type="file" id="songFile" accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac" hidden>
           <h3>Shape</h3>
           <div class="seg" data-clip="shape">
             <button type="button" data-v="tall" title="For TikTok, Reels and Shorts">Tall 9:16</button>
@@ -215,7 +228,7 @@
           </div>
           <div class="clip-switches">
             <label class="switch"><input type="checkbox" id="clipMarks" role="switch"><span class="track"><span class="thumb"></span></span><span>Move ratings</span></label>
-            <label class="switch"><input type="checkbox" id="clipSound" role="switch"><span class="track"><span class="thumb"></span></span><span>Sound</span></label>
+            <label class="switch"><input type="checkbox" id="clipSound" role="switch"><span class="track"><span class="thumb"></span></span><span>Piece sounds</span></label>
           </div>
         </div>
         <div class="clip-note" id="clipNote" aria-live="polite"></div>
@@ -231,6 +244,7 @@
   </div>
 
   <script src="engine.js"></script>
+  <script src="music.js"></script>
   <script src="clip.js"></script>
   <script src="app.js"></script>
 </body>

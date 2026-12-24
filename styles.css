@@ -462,6 +462,23 @@ button.small { padding: 6px 10px; font-size: 13px; }
 .clip-form h3 { margin: 12px 0 6px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
 .clip-form .pgn-box textarea { min-height: 76px; margin-bottom: 0; }
 .clip-form .pgn-err { margin: 6px 0 0; }
+.clip-card { color-scheme: dark; }
+#clipFields, .tunes { scrollbar-width: thin; scrollbar-color: rgba(160, 165, 230, 0.45) transparent; }
+#clipFields { max-height: min(60vh, 540px); overflow-y: auto; padding-right: 8px; margin-right: -8px; }
+.tunes { max-height: 178px; overflow-y: auto; border: 1px solid var(--panel-border); border-radius: 12px; background: rgba(0, 0, 0, 0.2); padding: 4px; }
+.tune { display: flex; align-items: center; gap: 4px; border-radius: 9px; }
+.tune:hover { background: rgba(255, 255, 255, 0.06); }
+.tune.active { background: rgba(139, 123, 255, 0.28); box-shadow: inset 0 0 0 1px var(--accent); }
+.tune button { background: none; border: none; }
+.tune .play { width: 38px; flex: none; padding: 8px 0; text-align: center; font-size: 13px; color: var(--accent-2); }
+.tune .pick { flex: 1; min-width: 0; text-align: left; padding: 6px 8px 7px 2px; line-height: 1.25; }
+.tune .pick b { display: block; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tune .pick span { font-size: 11.5px; color: var(--muted); }
+.song-btn { width: 100%; margin-top: 8px; }
+.song-from { margin-top: 10px; font-size: 13px; color: var(--muted); }
+.song-from[hidden] { display: none; }
+.song-from b { color: var(--text); font-variant-numeric: tabular-nums; }
+.song-from input { width: 100%; margin: 6px 0 0; accent-color: var(--accent-2); }
 .clip-switches { display: flex; gap: 8px; margin-top: 14px; }
 .clip-note { font-size: 13px; line-height: 1.4; color: var(--muted); margin: 12px 0 10px; min-height: 36px; }
 .clip-note.bad { color: #ff9c9c; }
@@ -470,4 +487,5 @@ button.small { padding: 6px 10px; font-size: 13px; }
 @media (max-width: 760px) {
   .clip-card { grid-template-columns: minmax(0, 1fr); padding: 18px; gap: 14px; }
   .clip-view canvas, .clip-view video { max-height: 40vh; }
+  #clipFields { max-height: none; overflow: visible; }
 }

@@ -126,19 +126,19 @@
       sel: 'rgba(255, 214, 102, 0.6)', dot: 'rgba(30, 20, 70, 0.32)', frame: 'rgba(139, 123, 255, 0.25)',
       w: [['#ffffff', '#f1ecfb', '#c9bfe3'], '#2a2140', '#2a2140', '#2a2140', 'rgba(255, 255, 255, 0.9)'],
       b: [['#5b4b8a', '#2c2347', '#140f22'], '#0c0915', 'rgba(169, 155, 224, 0.75)', '#cfc3ff', 'rgba(205, 190, 255, 0.55)'],
-      video: { bg: ['#2a1f5c', '#0e1028', '#0b2536'], stars: true, text: '#eef0ff', muted: '#a4aad2', chip: 'rgba(255,255,255,0.12)',
+      video: { glow: '#8f6bff', bg: ['#2a1f5c', '#0e1028', '#0b2536'], stars: true, text: '#eef0ff', muted: '#a4aad2', chip: 'rgba(255,255,255,0.12)',
         card: '#1a1d3f', avatarW: '#8c86b8', avatarB: '#4a3f78' } },
     classical: { name: 'Classical', light: '#f0d9b5', dark: '#b58863', last: 'rgba(170, 190, 30, 0.45)', prev: 'rgba(170, 190, 30, 0.22)',
       sel: 'rgba(60, 120, 50, 0.5)', dot: 'rgba(40, 60, 20, 0.35)', frame: 'rgba(92, 56, 28, 0.95)',
       w: [['#fffef9', '#fbf3e1', '#e6d5ae'], '#33241a', '#33241a', '#33241a', 'rgba(255, 255, 255, 0.9)'],
       b: [['#4b3b30', '#271c15', '#100a07'], '#0b0705', 'rgba(222, 190, 142, 0.8)', '#ecd3a8', 'rgba(255, 226, 184, 0.45)'],
-      video: { bg: ['#4a2f1c', '#2a1a10', '#1a100a'], text: '#fbf1e0', muted: '#cbb294', chip: 'rgba(255,235,205,0.14)',
+      video: { glow: '#ffa63d', bg: ['#4a2f1c', '#2a1a10', '#1a100a'], text: '#fbf1e0', muted: '#cbb294', chip: 'rgba(255,235,205,0.14)',
         card: '#3a2417', avatarW: '#b58863', avatarB: '#5e4029' } },
     chesscom: { name: 'Chess.com', light: '#ebecd0', dark: '#739552', last: 'rgba(255, 255, 51, 0.5)', prev: 'rgba(255, 255, 51, 0.22)',
       sel: 'rgba(255, 255, 51, 0.5)', dot: 'rgba(0, 0, 0, 0.16)', frame: 'rgba(0, 0, 0, 0.25)',
       w: [['#ffffff', '#f9f9f9', '#e6e5e3'], '#4a4745', '#6b6866', '#4a4745', 'rgba(255, 255, 255, 0.9)'],
       b: [['#686461', '#565250', '#43403d'], '#22201e', '#a5a19e', '#d6d3d0', 'rgba(255, 255, 255, 0.28)'],
-      video: { bg: ['#302e2b', '#302e2b'], text: '#ffffff', muted: '#a9a7a4', chip: 'rgba(255,255,255,0.12)',
+      video: { glow: '#8fe04a', bg: ['#302e2b', '#302e2b'], text: '#ffffff', muted: '#a9a7a4', chip: 'rgba(255,255,255,0.12)',
         card: '#262421', avatarW: '#81b64c', avatarB: '#5d5a56' } },
   };
   const themeVars = T => {
@@ -1593,14 +1593,17 @@
   applyTheme();
 
   // ---------------- Clip maker: a PGN becomes a video ----------------
-  const clip = Object.assign({ speed: 'normal', shape: 'tall', marks: true, sound: true }, store.get('clip', {}), {
+  const clip = Object.assign({ style: 'edit', music: 'midnight', speed: 'normal', shape: 'tall', marks: true, sound: true }, store.get('clip', {}), {
     side: WHITE, theme: G.theme, // chosen each time the window opens
     game: null, // the parsed PGN
     auto: '',   // text filled in from the board, replaced next time unless it was edited
     job: null,  // AbortController while a clip is being made
     done: null, // { blob, url, name }
     rated: { key: '', analysis: [] }, view: 0,
+    song: null, // your own song: { name, L, R, seconds, bpm, first, peak, rms, from }
+    playing: null, // the music preview: { id, stop }
   });
+  if (clip.music !== 'none' && !CosmicMusic.TRACKS.some(t => t.id === clip.music)) clip.music = 'midnight';
   const RATERS = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) >> 1));
   const mmss = s => `${Math.floor(s / 60)}:${String(Math.round(s) % 60).padStart(2, '0')}`;
   const clipKey = res => res.fen + '|' + res.moves.map(m => m.uci).join(' ');
@@ -1684,18 +1687,21 @@
       if (color === BLACK) no++;
     });
     const st = pos.status();
+    game.mate = st.over && st.reason === 'checkmate';
     const score = st.over ? st.result : info.result, winner = score === '1-0' ? WHITE : score === '0-1' ? BLACK : -1;
     const how = st.over ? `by ${st.reason}` : (/\b(?:won|drawn)\s+(.+)/i.exec(info.end) || [])[1] || (info.end.startsWith('result') ? '' : info.end);
     const stats = analysis && reviewStats(marks, j => sides[j]);
     game.result = {
-      title: winner >= 0 ? `${info.names[winner]} wins` : score ? 'Draw' : 'To be continued',
+      title: winner >= 0 ? (info.names[winner] === 'You' ? 'You win' : `${info.names[winner]} wins`) : score ? 'Draw' : 'To be continued',
       sub: [score, how].filter(Boolean).join(' · '),
       acc: stats ? [avg(stats[WHITE].acc), avg(stats[BLACK].acc)] : null,
     };
     return game;
   }
 
-  const clipLook = () => ({ theme: THEMES[clip.theme], shape: clip.shape, speed: clip.speed, flipped: clip.side === BLACK, marks: MARKS, C,
+  const clipBpm = () => (clip.music === 'none' ? 0 : clip.music === 'song' ? (clip.song ? clip.song.bpm : 0) : CosmicMusic.TRACKS.find(t => t.id === clip.music).bpm);
+  const clipLook = () => ({ theme: THEMES[clip.theme], shape: clip.shape, speed: clip.speed, bpm: clipBpm(), edit: clip.style === 'edit',
+    flipped: clip.side === BLACK, marks: MARKS,
     art: (type, color) => pieceImage(THEMES[clip.theme], type, color) });
 
   // Ratings already worked out for this game: by an earlier clip, or because it is on the board.
@@ -1735,11 +1741,98 @@
     });
   }
 
+  // ---- Music ----
+  // Runs a CosmicMusic function away from the page, so nothing freezes while a song is made.
+  function musicWork(name, args, signal) {
+    return new Promise((ok, bad) => {
+      let w = null;
+      const here = () => { try { ok(CosmicMusic[name](...args)); } catch (e) { bad(e); } };
+      try {
+        const src = `const M = (${CosmicMusicModule.toString()})();
+          onmessage = e => { try { postMessage({ ok: M[e.data.name](...e.data.args) }); } catch (err) { postMessage({ bad: err.message }); } };`;
+        w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+      } catch { here(); return; }
+      w.onmessage = e => { w.terminate(); if (e.data.bad) bad(new Error(e.data.bad)); else ok(e.data.ok); };
+      w.onerror = () => { w.terminate(); here(); };
+      if (signal) signal.addEventListener('abort', () => { w.terminate(); bad(new DOMException('Cancelled', 'AbortError')); }, { once: true });
+      w.postMessage({ name, args });
+    });
+  }
+  // What to play: a built-in track, your song from the chosen point, or nothing.
+  const musicPick = id => (id === 'song' ? { song: clip.song, from: clip.song.from } : { track: id });
+
+  function stopMusic() {
+    if (!clip.playing) return;
+    clip.playing.stop();
+    clip.playing = null;
+    renderMusic();
+  }
+  async function playMusic(id) {
+    const same = clip.playing && clip.playing.id === id;
+    stopMusic();
+    if (same) return;
+    const ctl = new AbortController(), me = clip.playing = { id, stop: () => ctl.abort() };
+    renderMusic();
+    try {
+      const ctx = actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      ctx.resume();
+      const drop = 240 / (id === 'song' ? clip.song.bpm : CosmicMusic.TRACKS.find(t => t.id === id).bpm);
+      const pcm = await musicWork('soundtrack', [Object.assign({ seconds: drop + 14, drop, lands: [], kinds: [], pieces: false }, musicPick(id))], ctl.signal);
+      if (clip.playing !== me) return;
+      const buf = ctx.createBuffer(2, pcm[0].length, CosmicMusic.RATE), src = ctx.createBufferSource();
+      pcm.forEach((c, i) => buf.copyToChannel(c, i));
+      src.buffer = buf; src.connect(ctx.destination);
+      src.onended = () => { if (clip.playing === me) { clip.playing = null; renderMusic(); } };
+      me.stop = () => { src.onended = null; src.stop(); };
+      src.start();
+    } catch (e) {
+      if (clip.playing === me) { clip.playing = null; renderMusic(); }
+      if (e.name !== 'AbortError') clipNote('The music could not be played here.', true);
+    }
+  }
+
+  function renderMusic() {
+    const row = (id, name, note) => `<div class="tune${clip.music === id ? ' active' : ''}">
+      ${id === 'none' ? '<span class="play"></span>' : `<button type="button" class="play" data-play="${id}" aria-label="${clip.playing && clip.playing.id === id ? 'Stop' : 'Play'} ${escapeHtml(name)}">${clip.playing && clip.playing.id === id ? '■' : '▶'}</button>`}
+      <button type="button" class="pick" data-tune="${id}" aria-pressed="${clip.music === id}"><b>${escapeHtml(name)}</b><span>${note}</span></button></div>`;
+    const top = $('tunes').scrollTop;
+    $('tunes').innerHTML = CosmicMusic.TRACKS.map(t => row(t.id, t.name, `${t.note} · ${t.bpm} BPM`)).join('') +
+      (clip.song ? row('song', clip.song.name, `Your song · ${Math.round(clip.song.bpm)} BPM`) : '') + row('none', 'No music', '');
+    $('tunes').scrollTop = top;
+    $('songFrom').hidden = clip.music !== 'song';
+    if (clip.song) {
+      $('songRange').max = Math.max(0, Math.floor(clip.song.seconds - 5));
+      $('songRange').value = clip.song.from;
+      $('songAt').textContent = mmss(clip.song.from);
+    }
+  }
+
+  async function loadSong(file) {
+    stopMusic();
+    clipNote(`Finding the beat in ${file.name}…`);
+    try {
+      const raw = await file.arrayBuffer();
+      const a = await new OfflineAudioContext(2, 1, CosmicMusic.RATE).decodeAudioData(raw);
+      const keep = Math.min(a.length, 600 * CosmicMusic.RATE); // ten minutes is plenty
+      if (keep < 5 * CosmicMusic.RATE) throw new Error('too short');
+      const L = a.getChannelData(0).slice(0, keep), R = a.getChannelData(a.numberOfChannels > 1 ? 1 : 0).slice(0, keep);
+      const info = await musicWork('study', [L, R]);
+      clip.song = Object.assign({ name: file.name.replace(/\.[^.]+$/, ''), L, R, seconds: keep / CosmicMusic.RATE, from: Math.floor(info.peak) }, info);
+      clip.music = 'song';
+      renderClip();
+      $('tunes').scrollTop = $('tunes').scrollHeight;
+    } catch (e) {
+      renderClip();
+      clipNote(e.message === 'too short' ? 'That song is too short. Pick one that lasts at least 5 seconds.' : 'That file couldn\'t be read as music. Try an MP3, WAV or M4A file.', true);
+    }
+  }
+
   const clipNote = (msg, bad) => { $('clipNote').textContent = msg; $('clipNote').classList.toggle('bad', !!bad); };
 
   function renderClip() {
     document.querySelectorAll('[data-clip]').forEach(seg => seg.querySelectorAll('button').forEach(b =>
       b.classList.toggle('active', b.dataset.v === String(clip[seg.dataset.clip]))));
+    renderMusic();
     $('clipMarks').checked = clip.marks;
     $('clipSound').checked = clip.sound;
     const busy = !!clip.job, done = !!clip.done;
@@ -1751,7 +1844,7 @@
     $('clipCanvas').hidden = done; $('clipVideo').hidden = !done;
     if (busy || done) return;
     if (clip.game) {
-      const plies = clip.game.moves.length, len = CosmicClip.timeline(clip.game.moves.map(() => ({})), clip.speed).total;
+      const plies = clip.game.moves.length, len = CosmicClip.timeline(clip.game.moves.map(() => ({})), clipLook()).total;
       const known = knownRatings(clip.game).filter(Boolean).length;
       const wait = clip.marks ? Math.ceil(((plies + 1 - known) * 0.75) / RATERS) : 0;
       clipNote(`${plies} moves, about ${mmss(len)} of video.${wait > 2 ? ` Rating the moves first takes around ${wait} seconds.` : ''}`);
@@ -1770,7 +1863,7 @@
       if (view !== clip.view || clip.job || clip.done) return;
       const cv = $('clipCanvas');
       cv.width = sc.W; cv.height = sc.H;
-      sc.draw(cv.getContext('2d', { alpha: false }), { k: res.moves.length, age: 9, out: 0 });
+      sc.draw(cv.getContext('2d', { alpha: false }), { t: 0, k: res.moves.length, p: 1, slide: 1, since: 9, out: 0, wide: true });
     } catch (e) { if (view === clip.view) clipNote(e.message, true); }
   }
 
@@ -1803,12 +1896,14 @@
   function closeClip() {
     if ($('clipModal').hidden) return;
     if (clip.job) clip.job.abort();
+    stopMusic();
     dropClip();
     $('clipModal').hidden = true;
   }
 
   async function createClip() {
     if (!clip.game || clip.job) return;
+    stopMusic();
     const job = clip.job = new AbortController(), res = clip.game;
     const progress = v => { $('clipBar').value = v; };
     progress(0);
@@ -1818,12 +1913,17 @@
       let analysis = null;
       if (clip.marks) {
         clipNote('Rating the moves…');
-        analysis = await rateGame(res, job.signal, (v, n, total) => { progress(v * 0.5); clipNote(`Rating the moves… ${n} of ${total}`); });
+        analysis = await rateGame(res, job.signal, (v, n, total) => { progress(v * 0.4); clipNote(`Rating the moves… ${n} of ${total}`); });
       }
-      const from = clip.marks ? 0.5 : 0;
-      clipNote('Making the video…');
+      const from = clip.marks ? 0.4 : 0;
       const game = clipGame(res, analysis), sc = await CosmicClip.scene(game, clipLook());
-      const out = await CosmicClip.make(sc, { canvas: $('clipCanvas'), sound: clip.sound, signal: job.signal, onProgress: v => {
+      let pcm = null;
+      if (clip.music !== 'none' || clip.sound) {
+        clipNote(clip.music === 'none' ? 'Making the sound…' : 'Making the music…');
+        pcm = await musicWork('soundtrack', [Object.assign({ pieces: clip.sound }, sc.sound, clip.music === 'none' ? {} : musicPick(clip.music))], job.signal);
+      }
+      clipNote('Making the video…');
+      const out = await CosmicClip.make(sc, { canvas: $('clipCanvas'), pcm, signal: job.signal, onProgress: v => {
         progress(from + v * (1 - from));
         clipNote(`Making the video… ${Math.round(v * 100)}%`);
       } });
@@ -1833,7 +1933,7 @@
       const v = $('clipVideo');
       v.src = clip.done.url;
       clipNote(`Your clip is ready: ${mmss(sc.time.total)}, ${(out.blob.size / 1e6).toFixed(1)} MB.` +
-        (clip.sound && !out.sound ? ' It has no sound, because this browser can\'t record it.' : ''));
+        (pcm && !out.sound ? ' It has no sound, because this browser can\'t record it.' : ''));
     } catch (e) {
       if (e.name !== 'AbortError') failed = e.message || 'The video could not be made.';
     }
@@ -1858,7 +1958,7 @@
     document.body.appendChild(a); a.click(); a.remove();
   }
 
-  const saveClipPrefs = () => store.set('clip', { speed: clip.speed, shape: clip.shape, marks: clip.marks, sound: clip.sound });
+  const saveClipPrefs = () => store.set('clip', { style: clip.style, music: clip.music === 'song' ? store.get('clip', {}).music || 'midnight' : clip.music, speed: clip.speed, shape: clip.shape, marks: clip.marks, sound: clip.sound });
   document.querySelectorAll('[data-clip]').forEach(seg => seg.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -1867,6 +1967,19 @@
     saveClipPrefs();
     renderClip();
   }));
+  $('tunes').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.play) { playMusic(b.dataset.play); return; }
+    clip.music = b.dataset.tune;
+    if (clip.playing && clip.playing.id !== clip.music) stopMusic();
+    saveClipPrefs();
+    renderClip();
+  });
+  $('songBtn').onclick = () => $('songFile').click();
+  $('songFile').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) loadSong(f); });
+  $('songRange').addEventListener('input', e => { clip.song.from = +e.target.value; $('songAt').textContent = mmss(clip.song.from); });
+  $('songRange').addEventListener('change', () => { if (clip.playing) { stopMusic(); playMusic('song'); } });
   $('clipMarks').addEventListener('change', e => { clip.marks = e.target.checked; saveClipPrefs(); renderClip(); });
   $('clipSound').addEventListener('change', e => { clip.sound = e.target.checked; saveClipPrefs(); });
   $('clipPgn').addEventListener('input', () => { readClipPgn(); renderClip(); });
