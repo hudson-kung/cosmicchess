@@ -1735,6 +1735,7 @@
   const clip = Object.assign({ style: 'edit', music: 'raya', speed: 'normal', shape: 'tall', marks: true, effects: false }, store.get('clip', {}), {
     side: WHITE, theme: G.theme, // chosen each time the window opens
     game: null, // the parsed PGN
+    who: { key: '', names: ['', ''], elos: ['', ''] }, // the players' names and ratings, from the PGN until you change them
     auto: '',   // text filled in from the board, replaced next time unless it was edited
     job: null,  // AbortController while a clip is being made
     done: null, // { blob, url, name }
@@ -1796,9 +1797,11 @@
   $('modalPgn').onclick = e => copyPgn(e.currentTarget);
   $('pgnCopyBtn').onclick = e => copyPgn(e.currentTarget);
 
+  const clipPlayers = () => ({ names: [WHITE, BLACK].map(c => clip.who.names[c].trim() || colorWord(c)), elos: clip.who.elos.map(e => e.trim()) });
+
   // Everything the video needs to know about the game. `analysis` is null for a clip without ratings.
   function clipGame(res, analysis) {
-    const pos = new C.Position(res.fen), info = gameInfo(res), line = {
+    const pos = new C.Position(res.fen), info = Object.assign(gameInfo(res), clipPlayers()), line = {
       startFen: res.fen, uci: res.moves.map(m => m.uci), san: res.moves.map(m => m.san), analysis: analysis || [],
     };
     const tidy = clk => clk.replace(/^0+:(?=\d\d?:)/, '').replace(/^0(?=\d:)/, '');
@@ -2020,7 +2023,7 @@
     $('clipFields').hidden = busy || done;
     $('clipBar').hidden = $('clipCancel').hidden = !busy;
     $('clipGo').hidden = busy || done;
-    $('clipGo').disabled = !clip.game;
+    $('clipGo').disabled = $('clipPlayers').hidden = !clip.game;
     $('clipSave').hidden = $('clipBack').hidden = !done;
     $('clipCanvas').hidden = done; $('clipVideo').hidden = !done;
     if (busy || done) return;
@@ -2053,7 +2056,13 @@
     clip.game = res && !res.error ? res : null;
     $('clipErr').textContent = (res && res.error) || '';
     $('clipErr').hidden = !(res && res.error);
-    if (clip.game) clip.side = pgnSide(res.headers);
+    if (!clip.game) return;
+    clip.side = pgnSide(res.headers);
+    // Another game brings its own names; the same one keeps what you typed.
+    const info = gameInfo(res), key = [clipKey(res), info.names[WHITE], info.names[BLACK], info.elos[WHITE], info.elos[BLACK]].join('|');
+    if (key === clip.who.key) return;
+    clip.who = { key, names: [WHITE, BLACK].map(c => (info.names[c] === colorWord(c) ? '' : info.names[c])), elos: [info.elos[WHITE], info.elos[BLACK]] };
+    for (const c of [WHITE, BLACK]) { $('clipName' + c).value = clip.who.names[c]; $('clipElo' + c).value = clip.who.elos[c]; }
   }
 
   function dropClip() {
@@ -2071,6 +2080,7 @@
     // A game taken from the board is shown the way the board is turned.
     if (fill && !text) clip.side = flipped() ? BLACK : WHITE;
     clip.theme = G.theme;
+    $('clipBots').innerHTML = BOTS.filter(b => !b.custom).map(b => `<option value="${escapeHtml(b.name)}">`).join('');
     $('clipModal').hidden = false;
     renderClip();
   }
@@ -2165,6 +2175,16 @@
   $('clipMarks').addEventListener('change', e => { clip.marks = e.target.checked; saveClipPrefs(); renderClip(); });
   $('clipSound').addEventListener('change', e => { clip.effects = e.target.checked; saveClipPrefs(); });
   $('clipPgn').addEventListener('input', () => { readClipPgn(); renderClip(); });
+  for (const c of [WHITE, BLACK]) {
+    $('clipName' + c).addEventListener('input', e => {
+      clip.who.names[c] = e.target.value;
+      // Naming a bot fills in its rating.
+      const bot = BOTS.filter(b => !b.custom && b.name === e.target.value.trim()).pop();
+      if (bot) $('clipElo' + c).value = clip.who.elos[c] = String(bot.elo);
+      previewClip();
+    });
+    $('clipElo' + c).addEventListener('input', e => { clip.who.elos[c] = e.target.value; previewClip(); });
+  }
   $('clipBtn').onclick = () => openClip();
   $('pgnClipBtn').onclick = () => openClip($('pgnInput').value.trim());
   $('clipClose').onclick = closeClip;

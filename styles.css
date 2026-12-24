@@ -509,6 +509,15 @@ button.small { padding: 6px 10px; font-size: 13px; }
 .song-from[hidden] { display: none; }
 .song-from b { color: var(--text); font-variant-numeric: tabular-nums; }
 .song-from input { width: 100%; margin: 6px 0 0; accent-color: var(--accent-2); }
+.clip-player { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.clip-player span { width: 18px; flex: none; text-align: center; font-size: 17px; }
+.clip-player input {
+  flex: 1; min-width: 0; font: inherit; font-size: 13.5px; color: var(--text); padding: 7px 10px;
+  background: rgba(255, 255, 255, 0.06); border: 1px solid var(--panel-border); border-radius: 9px;
+}
+.clip-player input.rate { flex: 0 0 76px; }
+.clip-player input::placeholder { color: rgba(154, 160, 200, 0.6); }
+.clip-player input:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 .clip-switches { display: flex; gap: 8px; margin-top: 14px; }
 .clip-note { font-size: 13px; line-height: 1.4; color: var(--muted); margin: 12px 0 10px; min-height: 36px; }
 .clip-note.bad { color: #ff9c9c; }

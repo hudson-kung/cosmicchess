@@ -211,6 +211,16 @@
             <textarea id="clipPgn" rows="4" spellcheck="false" aria-label="Game PGN" placeholder="Paste a game's PGN here, for example one copied from chess.com"></textarea>
             <div class="pgn-err" id="clipErr" hidden></div>
           </div>
+          <div id="clipPlayers">
+            <h3>Players</h3>
+            <div class="clip-player"><span aria-hidden="true">♔</span>
+              <input type="text" id="clipName0" maxlength="24" placeholder="White" list="clipBots" autocomplete="off" spellcheck="false" aria-label="White's name">
+              <input type="text" id="clipElo0" class="rate" maxlength="7" placeholder="Rating" autocomplete="off" spellcheck="false" aria-label="White's rating"></div>
+            <div class="clip-player"><span aria-hidden="true">♚</span>
+              <input type="text" id="clipName1" maxlength="24" placeholder="Black" list="clipBots" autocomplete="off" spellcheck="false" aria-label="Black's name">
+              <input type="text" id="clipElo1" class="rate" maxlength="7" placeholder="Rating" autocomplete="off" spellcheck="false" aria-label="Black's rating"></div>
+            <datalist id="clipBots"></datalist>
+          </div>
           <h3>Style</h3>
           <div class="seg" data-clip="style">
             <button type="button" data-v="edit" title="Camera zooms, shakes and flashes on the beat">🔥 Edit</button>
