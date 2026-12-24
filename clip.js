@@ -21,12 +21,19 @@ const CosmicClip = (() => {
 
   // ---------------- Timeline ----------------
   // When each move starts and lands. With music (`bpm`) every piece lands on a beat, the first one on the drop.
-  // Rated highlights stay up longer; in an edit the last move also gets a slow, dramatic slide.
+  // Rated highlights stay up longer, great and brilliant moves most of all; in an edit the last move also gets a slow, dramatic slide.
   function timeline(plies, { speed = 'normal', bpm = 0, edit = false } = {}) {
     const beat = 60 / (bpm || 1);
     // Normal speed is the 1, 2 or 4 beats closest to a second; slow and fast are twice and half that.
     const normal = beat * Math.pow(2, Math.round(Math.log2(1 / beat))), step = bpm
       ? normal * { slow: 2, normal: 1, fast: 0.5 }[speed] : STEP[speed] || STEP.normal;
+    // Extra seconds before the next move. With music this becomes an even number of beats, so the rest stays in time.
+    const HOLD = { spectacular: 2.6, brilliant: 2.6, great: 1.2 };
+    const extra = mark => {
+      if (HOLD[mark]) return bpm ? 2 * beat * Math.max(1, Math.round(HOLD[mark] / beat / 2)) : HOLD[mark];
+      const bad = { mistake: 0.5, blunder: 1, catastrophe: 1 }[mark] || 0;
+      return bpm ? (bad === 1 ? 2 * beat : 0) : bad * 0.6 * step;
+    };
     const starts = [], lands = [], slides = [], n = plies.length, drop = bpm ? 4 * beat : INTRO + 0.3;
     let t = drop;
     plies.forEach((p, i) => {
@@ -35,10 +42,10 @@ const CosmicClip = (() => {
       const gap = i ? t - lands[i - 1] : t;
       const slide = clamp(gap * 0.62, 0.24, last && edit ? 1.05 : 0.62);
       lands.push(t); slides.push(slide); starts.push(t - slide);
-      const big = { spectacular: 1, brilliant: 1, great: 0.5, mistake: 0.5, blunder: 1, catastrophe: 1 }[p.mark] || 0;
-      t += step + (bpm ? (big === 1 ? 2 * beat : 0) : big * 0.6 * step);
+      t += step + extra(p.mark);
     });
-    const done = n ? lands[n - 1] : drop, outro = n ? done + (bpm ? Math.max(4 * beat, 1.8) : 2.2) : drop;
+    const done = n ? lands[n - 1] : drop, rest = n && HOLD[plies[n - 1].mark] ? step + extra(plies[n - 1].mark) : 0;
+    const outro = n ? done + Math.max(rest, bpm ? Math.max(4 * beat, 1.8) : 2.2) : drop;
     return { starts, lands, slides, drop, beat: bpm ? beat : 0, outro, total: outro + OUTRO };
   }
 
@@ -369,7 +376,9 @@ const CosmicClip = (() => {
       const ply = s.k ? game.plies[s.k - 1] : null, last = s.k === game.plies.length;
       if (!ply || s.since <= 0) return;
       const word = last && game.mate ? 'CHECKMATE' : HYPE[ply.mark] ? look.marks[ply.mark].label.toUpperCase() : '';
-      const a = clamp((last ? 1.5 : 0.95) - s.since, 0, 0.2) * 5 * (1 - s.out);
+      // Great and brilliant stay up until the next piece moves (or the result appears).
+      const held = /^(spectacular|brilliant|great)$/.test(ply.mark), until = (last ? time.outro + 0.35 : time.starts[s.k]) - time.lands[s.k - 1];
+      const a = clamp((held ? until : last ? 1.5 : 0.95) - s.since, 0, 0.2) * 5 * (1 - s.out);
       if (!word || a <= 0) return;
       ctx.save();
       ctx.globalAlpha = a * clamp(s.since / 0.06, 0, 1);
@@ -377,7 +386,7 @@ const CosmicClip = (() => {
       const low = views[s.k].y < L.board * 0.55;
       ctx.translate(L.bx + L.board / 2, L.by + L.board * (low ? 0.86 : 0.2));
       ctx.rotate(-0.05);
-      const z = 1 + 1.1 * Math.exp(-s.since * 16) + 0.03 * s.since;
+      const z = 1 + 1.1 * Math.exp(-s.since * 16) + 0.03 * Math.min(s.since, 1.5);
       ctx.scale(z, z);
       ctx.textAlign = 'center'; ctx.lineJoin = 'round';
       let size = L.board * 0.135;
