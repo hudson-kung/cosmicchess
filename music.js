@@ -11,6 +11,7 @@ function CosmicMusicModule() {
     { id: 'rugada', name: 'Montagem Rugada', note: 'Brazilian phonk', bpm: 130, first: 0.17, from: 8.01, seconds: 89.25, rms: 0.333 },
     { id: 'lenta', name: 'Montagem Camera Lenta', note: 'Brazilian phonk', bpm: 130, first: 0.12, from: 81.8, seconds: 162.58, loop: 288, rms: 0.29 },
     { id: 'delirio', name: 'Montagem Delirio', note: 'Super slowed', bpm: 91, first: 0.26, from: 22, seconds: 116.97, loop: 144, rms: 0.49 },
+    { id: 'lua', name: 'Lua Na Praca', note: 'Brazilian phonk', bpm: 132, first: 0.012, from: 15, seconds: 80.467, loop: 144, rms: 0.114 },
   ];
 
   const noise = seed => () => { seed = (seed * 16807) % 2147483647; return seed / 1073741823.5 - 1; };
