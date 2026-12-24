@@ -249,6 +249,8 @@ body.no-marks .board-badge, body.no-marks .moves .badge, body.no-marks .coach, b
 .bot-field { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 14px; }
 .bot-field .avatar { width: 44px; height: 44px; }
 .bot-plays { margin-top: 8px; font-size: 13px; color: var(--muted); }
+.modal-card .bot-rating { margin-top: 14px; }
+.bot-card input::placeholder { color: rgba(154, 160, 200, 0.6); }
 .bot-err { min-height: 20px; margin: 8px 0; font-size: 13px; color: #ff8f8f; }
 .bot-card .modal-actions [hidden] { display: none; }
 #botDelete.sure { background: #b3334a; border-color: #d9536a; }

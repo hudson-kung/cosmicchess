@@ -172,17 +172,20 @@
   };
 
   // Your own bots: a name you typed on top of a real bot, which does the playing.
-  // Saved as [{ id, name, base }], where base is the real bot's name.
+  // Saved as [{ id, name, base, shown }], where base is the real bot's name and shown is the rating to display
+  // (null for the real bot's own). The shown rating is only a label: it never changes how the bot plays.
   const REAL_BOTS = BOTS.filter(b => !b.custom);
   const botKey = b => (b.custom ? 'Custom' : b.mine ? `mine:${b.id}` : b.name); // how a choice of bot is remembered
   const BOT_COLORS = ['#e0567a', '#3f8efc', '#2fa66a', '#d9822b', '#9b5de5', '#1f9fb5', '#c2477f', '#6a7bff'];
-  function myBot({ id, name, base }) {
+  const RATING = /^-?\d{1,6}$/;
+  function myBot({ id, name, base, shown }) {
     const real = REAL_BOTS.find(b => b.name === base);
     const words = name.split(/\s+/), letters = w => Array.from(w);
     const initials = (words.length > 1 ? (letters(words[0])[0] + letters(words[words.length - 1])[0]).toUpperCase() : letters(name).slice(0, 2).join(''));
     const sum = Array.from(name).reduce((n, ch) => n * 31 + ch.codePointAt(0) >>> 0, 7);
-    return { mine: true, id, name, base, initials, color: BOT_COLORS[sum % BOT_COLORS.length],
-      level: real.level, elo: real.elo, super: real.super, desc: `Plays like ${base}.`, opts: real.opts };
+    const own = RATING.test(String(shown ?? '')) ? +shown : null;
+    return { mine: true, id, name, base, shown: own, initials, color: BOT_COLORS[sum % BOT_COLORS.length],
+      level: real.level, elo: own ?? real.elo, super: real.super, desc: `Plays like ${base}.`, opts: real.opts };
   }
   {
     const seen = new Set(), saved = store.get('myBots', []);
@@ -1427,7 +1430,7 @@
       const btn = document.createElement('button');
       btn.className = 'bot' + (b.super ? ' super' : '') + (i === G.botIdx ? ' active' : '');
       const desc = b.custom ? `Pick its rating · ${eloTier(b.elo)}` : b.desc;
-      btn.title = `${b.custom ? 'Custom bot' : b.name}: rated ${b.elo} (${eloTier(b.elo)}). ${b.desc}`;
+      btn.title = `${b.custom ? 'Custom bot' : b.name}: rated ${b.elo}${b.mine ? '' : ` (${eloTier(b.elo)})`}. ${b.desc}`;
       btn.innerHTML = `${avatarHtml(b)}
         <div class="meta"><div class="name"><span class="bot-name">${b.custom ? 'Custom bot' : escapeHtml(b.name)}</span><span class="rating">${b.elo}</span></div><div class="desc">${escapeHtml(desc)}</div></div>
         <div class="lvl">${[1, 2, 3, 4, 5].map(n => `<i class="${n <= b.level ? 'on' : ''}"></i>`).join('')}</div>`;
@@ -1499,6 +1502,7 @@
     $('botBase').innerHTML = REAL_BOTS.map(b => `<option value="${b.name}">${b.name} · ${b.elo}</option>`).join('');
     const now = BOTS[G.botIdx];
     $('botBase').value = bot ? bot.base : now.mine ? now.base : now.custom ? 'Orbit' : now.name;
+    $('botRating').value = bot && bot.shown != null ? bot.shown : '';
     $('botDelete').hidden = !bot;
     $('botDelete').textContent = 'Delete';
     $('botDelete').classList.remove('sure');
@@ -1508,11 +1512,14 @@
     $('botNameInput').focus();
   }
   function closeBotMaker() { $('botModal').hidden = true; botEdit = null; }
+  const typedRating = () => $('botRating').value.replace(/[\s,]/g, '');
   const typedBotName = () => $('botNameInput').value.replace(/\s+/g, ' ').trim();
   function renderBotMaker(err) {
     const base = $('botBase').value, bot = myBot({ id: 'x', name: typedBotName() || '?', base });
     setAvatar($('botPreview'), bot);
-    $('botPlays').textContent = REAL_BOTS.find(b => b.name === base).desc;
+    const real = REAL_BOTS.find(b => b.name === base);
+    $('botPlays').textContent = real.desc;
+    $('botRating').placeholder = `${real.elo} (same as ${base})`;
     $('botErr').textContent = err || '';
   }
   // Saves the list after a change. `gone` is a deleted bot: wherever it was picked, its real bot takes over.
@@ -1523,7 +1530,7 @@
     G.botIdx = botByName(picked);
     if (match) for (const c of [WHITE, BLACK]) G.watch[c] = botByName(match[c]);
     G.watchPick = { w: kept(G.watchPick.w), b: kept(G.watchPick.b) };
-    store.set('myBots', BOTS.filter(b => b.mine).map(({ id, name, base }) => ({ id, name, base })));
+    store.set('myBots', BOTS.filter(b => b.mine).map(({ id, name, base, shown }) => ({ id, name, base, shown })));
     store.set('botName', picked);
     store.set('watchPick', G.watchPick);
     closeBotMaker();
@@ -1533,6 +1540,7 @@
   $('newBotBtn').onclick = () => openBotMaker();
   $('botNameInput').addEventListener('input', () => renderBotMaker());
   $('botBase').addEventListener('change', () => renderBotMaker());
+  $('botRating').addEventListener('input', () => renderBotMaker());
   $('botCancel').onclick = closeBotMaker;
   $('botForm').addEventListener('submit', e => {
     e.preventDefault();
@@ -1542,12 +1550,17 @@
       $('botNameInput').focus();
       return;
     }
-    const base = $('botBase').value;
+    const base = $('botBase').value, shown = typedRating() || null;
+    if (shown && !RATING.test(shown)) {
+      renderBotMaker('The rating has to be a whole number, up to 6 digits.');
+      $('botRating').focus();
+      return;
+    }
     if (botEdit) {
       delete botEdit.super;
-      Object.assign(botEdit, myBot({ id: botEdit.id, name, base }));
+      Object.assign(botEdit, myBot({ id: botEdit.id, name, base, shown }));
     } else {
-      const bot = myBot({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, base });
+      const bot = myBot({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, base, shown });
       BOTS.push(bot);
       // It is picked straight away: as your opponent, or as White in bot vs bot.
       if (G.mode === 'watch') G.watchPick = Object.assign({}, G.watchPick, { w: botKey(bot) });
