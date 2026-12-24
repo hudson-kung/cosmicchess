@@ -171,6 +171,28 @@
     set(k, v) { try { localStorage.setItem('cosmicchess.' + k, JSON.stringify(v)); } catch { /* ignore */ } },
   };
 
+  // Your own bots: a name you typed on top of a real bot, which does the playing.
+  // Saved as [{ id, name, base }], where base is the real bot's name.
+  const REAL_BOTS = BOTS.filter(b => !b.custom);
+  const botKey = b => (b.custom ? 'Custom' : b.mine ? `mine:${b.id}` : b.name); // how a choice of bot is remembered
+  const BOT_COLORS = ['#e0567a', '#3f8efc', '#2fa66a', '#d9822b', '#9b5de5', '#1f9fb5', '#c2477f', '#6a7bff'];
+  function myBot({ id, name, base }) {
+    const real = REAL_BOTS.find(b => b.name === base);
+    const words = name.split(/\s+/), letters = w => Array.from(w);
+    const initials = (words.length > 1 ? (letters(words[0])[0] + letters(words[words.length - 1])[0]).toUpperCase() : letters(name).slice(0, 2).join(''));
+    const sum = Array.from(name).reduce((n, ch) => n * 31 + ch.codePointAt(0) >>> 0, 7);
+    return { mine: true, id, name, base, initials, color: BOT_COLORS[sum % BOT_COLORS.length],
+      level: real.level, elo: real.elo, super: real.super, desc: `Plays like ${base}.`, opts: real.opts };
+  }
+  {
+    const seen = new Set(), saved = store.get('myBots', []);
+    for (const b of Array.isArray(saved) ? saved : []) {
+      if (!b || typeof b.name !== 'string' || !b.name.trim() || !b.id || seen.has(b.id) || !REAL_BOTS.some(r => r.name === b.base)) continue;
+      seen.add(b.id);
+      BOTS.push(myBot(b));
+    }
+  }
+
   const G = {
     pos: new C.Position(),
     startFen: C.START_FEN,
@@ -182,7 +204,7 @@
       let name = store.get('botName', old || 'Orbit');
       if (name === 'Zenith') name = 'Cosmo'; // renamed
       if (name === 'Blackhole') name = 'Aura Loss Alfred'; // renamed
-      const i = BOTS.findIndex(b => (b.custom ? 'Custom' : b.name) === name);
+      const i = BOTS.findIndex(b => botKey(b) === name);
       return i >= 0 ? i : BOTS.findIndex(b => b.name === 'Orbit');
     })(),
     customElo: store.get('elo', 1200),
@@ -455,7 +477,7 @@
     const byColour = G.watch || both();
     const colA = byColour ? WHITE : G.playerColor, colB = colA ^ 1;
     const you = st[colA], bot = st[colB];
-    const headA = byColour ? escapeHtml(sideName(WHITE)) : 'You', headB = byColour ? escapeHtml(sideName(BLACK)) : BOTS[G.botIdx].name;
+    const headA = byColour ? escapeHtml(sideName(WHITE)) : 'You', headB = byColour ? escapeHtml(sideName(BLACK)) : escapeHtml(BOTS[G.botIdx].name);
     const done = G.marks.filter(Boolean).length;
     el.innerHTML = `<table class="stats"><thead><tr><th></th><th>${headA}</th><th>${headB}</th></tr></thead><tbody>
       <tr class="acc"><td>Accuracy</td><td>${avg(you.acc)}</td><td>${avg(bot.acc)}</td></tr>
@@ -482,7 +504,7 @@
   const playerTurn = () => !G.watch && G.started && !G.over && !G.thinking && (both() || G.pos.side === G.playerColor);
   const colorWord = c => (c === WHITE ? 'White' : 'Black');
   const botByName = name => {
-    const i = BOTS.findIndex(b => (b.custom ? 'Custom' : b.name) === name);
+    const i = BOTS.findIndex(b => botKey(b) === name);
     return i >= 0 ? i : 0;
   };
   // The bots of a bot-vs-bot match: the running match, or the picks shown on the setup screen.
@@ -498,11 +520,11 @@
   // A bot's avatar: its picture if it has one, otherwise its initials on its colour.
   const avatarHtml = b => (b.img
     ? `<div class="avatar pic" style="background-color:${b.color}"><img src="${b.img}" alt="" draggable="false"></div>`
-    : `<div class="avatar" style="background:${b.color}">${b.initials}</div>`);
+    : `<div class="avatar" style="background:${b.color}">${escapeHtml(b.initials)}</div>`);
   function setAvatar(el, b) {
     el.className = 'avatar' + (b.img ? ' pic' : '');
     el.style.background = b.color;
-    el.innerHTML = b.img ? `<img src="${b.img}" alt="" draggable="false">` : b.initials;
+    el.innerHTML = b.img ? `<img src="${b.img}" alt="" draggable="false">` : escapeHtml(b.initials);
   }
   const botLabel = b => (b.custom ? `Custom ${b.elo}` : b.name);
   // Name of whoever plays `color`; in bot vs bot the colour is added so Pip vs Pip stays clear.
@@ -618,14 +640,14 @@
         const n = G.pgn.names[color], elo = G.pgn.elos[color];
         av.className = 'avatar'; av.style.background = color === WHITE ? '#8c86b8' : '#3a335c';
         av.textContent = n.replace(/[^A-Za-z0-9]/g, '').slice(0, 2) || '?';
-        name.innerHTML = `${escapeHtml(n)}${elo ? ` <span class="rating" title="Rating">${escapeHtml(elo)}</span>` : ''}` +
+        name.innerHTML = `<span class="bot-name">${escapeHtml(n)}</span>${elo ? ` <span class="rating" title="Rating">${escapeHtml(elo)}</span>` : ''}` +
           ` <small>${color === WHITE ? 'White' : 'Black'}</small>`;
       } else if (isPlayer) {
         av.className = 'avatar you'; av.style.background = ''; av.textContent = 'You';
         name.innerHTML = `You <small>${color === WHITE ? 'White' : 'Black'}</small>`;
       } else {
         setAvatar(av, bot);
-        name.innerHTML = `${bot.custom ? 'Custom bot' : bot.name} <span class="rating" title="Rating">${bot.elo}</span>` +
+        name.innerHTML = `<span class="bot-name">${bot.custom ? 'Custom bot' : escapeHtml(bot.name)}</span> <span class="rating" title="Rating">${bot.elo}</span>` +
           ` <small>${color === WHITE ? 'White' : 'Black'}</small>`;
       }
       $(pre + 'Captured').innerHTML = capturedHtml(color);
@@ -1407,15 +1429,23 @@
       const desc = b.custom ? `Pick its rating · ${eloTier(b.elo)}` : b.desc;
       btn.title = `${b.custom ? 'Custom bot' : b.name}: rated ${b.elo} (${eloTier(b.elo)}). ${b.desc}`;
       btn.innerHTML = `${avatarHtml(b)}
-        <div class="meta"><div class="name">${b.custom ? 'Custom bot' : b.name}<span class="rating">${b.elo}</span></div><div class="desc">${desc}</div></div>
+        <div class="meta"><div class="name"><span class="bot-name">${b.custom ? 'Custom bot' : escapeHtml(b.name)}</span><span class="rating">${b.elo}</span></div><div class="desc">${escapeHtml(desc)}</div></div>
         <div class="lvl">${[1, 2, 3, 4, 5].map(n => `<i class="${n <= b.level ? 'on' : ''}"></i>`).join('')}</div>`;
       btn.onclick = () => {
         G.botIdx = i;
-        store.set('botName', b.custom ? 'Custom' : b.name);
+        store.set('botName', botKey(b));
         renderBotList();
         renderBars();
       };
-      box.appendChild(btn);
+      if (!b.mine) { box.appendChild(btn); return; }
+      const row = document.createElement('div'), pen = document.createElement('button');
+      row.className = 'bot-row';
+      pen.type = 'button'; pen.className = 'bot-edit'; pen.textContent = '✏️';
+      pen.title = `Change or delete ${b.name}`;
+      pen.setAttribute('aria-label', pen.title);
+      pen.onclick = () => openBotMaker(b);
+      row.append(btn, pen);
+      box.appendChild(row);
     });
     renderSetup();
     $('eloRange').value = CUSTOM.elo;
@@ -1446,19 +1476,92 @@
     document.querySelectorAll('#speedSeg button').forEach(b => b.classList.toggle('active', b.dataset.speed === G.speed));
     $('setupTitle').textContent = watch ? 'Choose the bots' : practice ? 'Play both sides' : 'Choose your opponent';
     $('bots').hidden = watch || practice;
+    $('newBotBtn').hidden = practice;
     $('watchBox').hidden = !watch;
     $('bothNote').hidden = !practice;
     $('pgnBox').hidden = !practice;
     $('playAsBox').hidden = watch || practice;
     $('newGameBtn').textContent = watch ? 'Start match' : practice ? 'Start board' : 'New game';
-    const opts = BOTS.map((b, i) => `<option value="${b.custom ? 'Custom' : b.name}">${b.custom ? 'Custom bot' : b.name} · ${b.elo}</option>`).join('');
+    const opts = BOTS.map((b, i) => `<option value="${botKey(b)}">${b.custom ? 'Custom bot' : escapeHtml(b.name)} · ${b.elo}</option>`).join('');
     for (const [id, key] of [['whiteBotSel', 'w'], ['blackBotSel', 'b']]) {
       $(id).innerHTML = opts;
-      $(id).value = BOTS[botByName(G.watchPick[key])].custom ? 'Custom' : BOTS[botByName(G.watchPick[key])].name;
+      $(id).value = botKey(BOTS[botByName(G.watchPick[key])]);
     }
     const usesCustom = watch ? [G.watchPick.w, G.watchPick.b].includes('Custom') : !practice && BOTS[G.botIdx].custom;
     $('eloBox').hidden = !usesCustom;
   }
+  // ---- Making your own bots ----
+  let botEdit = null; // the bot being changed, or null for a new one
+  function openBotMaker(bot) {
+    botEdit = bot || null;
+    $('botTitle').textContent = bot ? `Change ${bot.name}` : 'Make your own bot';
+    $('botNameInput').value = bot ? bot.name : '';
+    $('botBase').innerHTML = REAL_BOTS.map(b => `<option value="${b.name}">${b.name} · ${b.elo}</option>`).join('');
+    const now = BOTS[G.botIdx];
+    $('botBase').value = bot ? bot.base : now.mine ? now.base : now.custom ? 'Orbit' : now.name;
+    $('botDelete').hidden = !bot;
+    $('botDelete').textContent = 'Delete';
+    $('botDelete').classList.remove('sure');
+    $('botSave').textContent = bot ? 'Save' : 'Make bot';
+    renderBotMaker();
+    $('botModal').hidden = false;
+    $('botNameInput').focus();
+  }
+  function closeBotMaker() { $('botModal').hidden = true; botEdit = null; }
+  const typedBotName = () => $('botNameInput').value.replace(/\s+/g, ' ').trim();
+  function renderBotMaker(err) {
+    const base = $('botBase').value, bot = myBot({ id: 'x', name: typedBotName() || '?', base });
+    setAvatar($('botPreview'), bot);
+    $('botPlays').textContent = REAL_BOTS.find(b => b.name === base).desc;
+    $('botErr').textContent = err || '';
+  }
+  // Saves the list after a change. `gone` is a deleted bot: wherever it was picked, its real bot takes over.
+  function saveMyBots(gone) {
+    const kept = key => (gone && key === botKey(gone) ? gone.base : key);
+    const picked = kept(botKey(BOTS[G.botIdx])), match = G.watch && [WHITE, BLACK].map(c => kept(botKey(BOTS[G.watch[c]])));
+    if (gone) BOTS.splice(BOTS.indexOf(gone), 1);
+    G.botIdx = botByName(picked);
+    if (match) for (const c of [WHITE, BLACK]) G.watch[c] = botByName(match[c]);
+    G.watchPick = { w: kept(G.watchPick.w), b: kept(G.watchPick.b) };
+    store.set('myBots', BOTS.filter(b => b.mine).map(({ id, name, base }) => ({ id, name, base })));
+    store.set('botName', picked);
+    store.set('watchPick', G.watchPick);
+    closeBotMaker();
+    renderBotList();
+    render();
+  }
+  $('newBotBtn').onclick = () => openBotMaker();
+  $('botNameInput').addEventListener('input', () => renderBotMaker());
+  $('botBase').addEventListener('change', () => renderBotMaker());
+  $('botCancel').onclick = closeBotMaker;
+  $('botForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const name = typedBotName(), same = BOTS.find(b => b.mine && b !== botEdit && b.name.toLowerCase() === name.toLowerCase());
+    if (!name || same) {
+      renderBotMaker(same ? `You already have a bot called ${same.name}.` : 'Type a name first.');
+      $('botNameInput').focus();
+      return;
+    }
+    const base = $('botBase').value;
+    if (botEdit) {
+      delete botEdit.super;
+      Object.assign(botEdit, myBot({ id: botEdit.id, name, base }));
+    } else {
+      const bot = myBot({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, base });
+      BOTS.push(bot);
+      // It is picked straight away: as your opponent, or as White in bot vs bot.
+      if (G.mode === 'watch') G.watchPick = Object.assign({}, G.watchPick, { w: botKey(bot) });
+      else G.botIdx = BOTS.length - 1;
+    }
+    saveMyBots();
+  });
+  $('botDelete').onclick = () => {
+    const b = $('botDelete');
+    if (b.classList.contains('sure')) { saveMyBots(botEdit); return; }
+    b.classList.add('sure');
+    b.textContent = 'Really delete?';
+  };
+
   function setWatchPick(key, name) {
     G.watchPick = Object.assign({}, G.watchPick, { [key]: name });
     store.set('watchPick', G.watchPick);
@@ -1561,7 +1664,7 @@
   });
   $('modalMenu').onclick = goToMenu;
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { $('modal').hidden = true; $('themePop').hidden = true; if (!clip.job) closeClip(); deselect(); }
+    if (e.key === 'Escape') { $('modal').hidden = true; $('themePop').hidden = true; if (!clip.job) closeClip(); closeBotMaker(); deselect(); }
     const typing = /^(TEXTAREA|INPUT|SELECT)$/.test((e.target && e.target.tagName) || '');
     if (both() && G.started && !typing && $('modal').hidden && $('clipModal').hidden) {
       const step = { ArrowLeft: G.uci.length - 1, ArrowRight: G.uci.length + 1, Home: 0, End: lineUci().length }[e.key];

@@ -99,6 +99,7 @@
           <div class="elo-scale"><span>100</span><span>1200</span><span>2400</span></div>
           <div class="elo-note">Ratings are rough estimates, not measured against rated players.</div>
         </div>
+        <button id="newBotBtn" class="new-bot" type="button">＋ Make your own bot</button>
         <div id="playAsBox">
           <h3>Play as</h3>
           <div class="seg" id="colorSeg">
@@ -174,6 +175,24 @@
         <button id="modalAgain" class="primary">Rematch</button>
       </div>
     </div>
+  </div>
+
+  <div class="modal" id="botModal" hidden>
+    <form class="modal-card bot-card" id="botForm" role="dialog" aria-labelledby="botTitle" autocomplete="off">
+      <h2 id="botTitle">Make your own bot</h2>
+      <div class="bot-field">
+        <div class="avatar" id="botPreview"></div>
+        <label>Name<input type="text" id="botNameInput" maxlength="24" placeholder="Type any name" spellcheck="false"></label>
+      </div>
+      <label>Plays as<select id="botBase"></select></label>
+      <div class="bot-plays" id="botPlays"></div>
+      <div class="bot-err" id="botErr" role="alert"></div>
+      <div class="modal-actions">
+        <button type="button" id="botDelete" hidden>Delete</button>
+        <button type="button" id="botCancel">Cancel</button>
+        <button type="submit" id="botSave" class="primary">Make bot</button>
+      </div>
+    </form>
   </div>
 
   <div class="modal" id="clipModal" hidden>
