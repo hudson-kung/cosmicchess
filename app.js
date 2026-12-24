@@ -1782,7 +1782,7 @@
     const s = songOf(id);
     if (!s) return {};
     if (!s.L) await fetchSong(s);
-    return { song: { L: s.L, R: s.R, bpm: s.bpm, first: s.first, rms: s.rms }, from: s.from };
+    return { song: { L: s.L, R: s.R, bpm: s.bpm, first: s.first, rms: s.rms, loop: s.loop }, from: s.from };
   }
 
   function stopMusic() {

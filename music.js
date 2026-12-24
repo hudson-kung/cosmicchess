@@ -4,10 +4,13 @@ function CosmicMusicModule() {
   const RATE = 48000, TAU = Math.PI * 2;
 
   // Songs that come with the app, stored in songs/<id>.js. `first` is the time of the first beat, and `from` is the beat
-  // the first move of a clip lands on, the first drop. `seconds` leaves out the fade or silence at the end.
+  // the first move of a clip lands on, a drop. `seconds` leaves out the fade or silence at the end.
+  // `loop` is how many beats to go back when a clip outlasts the song, for songs with a long quiet intro.
   const TRACKS = [
     { id: 'raya', name: 'Montagem Raya', note: 'Brazilian phonk', bpm: 110, first: 0, from: 9.27, seconds: 96.55, rms: 0.5 },
     { id: 'rugada', name: 'Montagem Rugada', note: 'Brazilian phonk', bpm: 130, first: 0.17, from: 8.01, seconds: 89.25, rms: 0.333 },
+    { id: 'lenta', name: 'Montagem Camera Lenta', note: 'Brazilian phonk', bpm: 130, first: 0.12, from: 81.8, seconds: 162.58, loop: 288, rms: 0.29 },
+    { id: 'delirio', name: 'Montagem Delirio', note: 'Super slowed', bpm: 91, first: 0.26, from: 22, seconds: 116.97, loop: 144, rms: 0.49 },
   ];
 
   const noise = seed => () => { seed = (seed * 16807) % 2147483647; return seed / 1073741823.5 - 1; };
@@ -108,7 +111,7 @@ function CosmicMusicModule() {
     const len = Math.ceil(seconds * RATE), total = song.L.length, gain = Math.min(3, 0.29 / song.rms);
     const start = Math.round((on - drop) * RATE), fade = 0.25 * RATE;
     // A clip longer than the song goes back a whole number of bars, so the beat carries on.
-    const beats = Math.floor(total / RATE / beat), loop = Math.round((beats >= 4 ? beats - (beats % 4) : beats || 1) * beat * RATE), edge = 0.004 * RATE;
+    const beats = Math.floor(total / RATE / beat), loop = Math.round((song.loop || (beats >= 4 ? beats - (beats % 4) : beats || 1)) * beat * RATE), edge = 0.004 * RATE;
     return [song.L, song.R].map(src => {
       const o = new Float32Array(len);
       for (let i = 0; i < len; i++) {
