@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Cosmic Chess</title>
-  <meta name="claude:search" content="A chess game in the browser where you play against computer bots of five difficulty levels, from a beginner that blunders to a strong engine that searches deep. Drag or click pieces on a purple space-themed board that scales to fill the screen; every move gets a review marker such as brilliant, great, best, inaccuracy, mistake or blunder, with accuracy at the end. Supports castling, en passant, promotion, draws, undo, hints, board flip and fullscreen.">
+  <meta name="claude:search" content="A chess game in the browser where you play against computer bots of five difficulty levels, from a beginner that blunders to a strong engine that searches deep. Drag or click pieces on a purple space-themed board that scales to fill the screen; every move gets a review marker such as brilliant, great, best, inaccuracy, mistake or blunder, with accuracy at the end. Supports castling, en passant, promotion, draws, undo, hints, board flip, fullscreen, Cosmic, Classical and Chess.com board styles, and turning a pasted PGN into a video clip of the game.">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -22,6 +22,11 @@
         <span class="track"><span class="thumb"></span></span>
         <span>Custom move markers</span>
       </label>
+      <button id="clipBtn" class="ghost small" title="Turn a game into a video">🎬 Make a clip</button>
+      <div class="pop-anchor">
+        <button id="themeBtn" class="ghost small" title="Change how the board looks" aria-haspopup="true">🎨 Board style</button>
+        <div class="theme-pop" id="themePop" hidden></div>
+      </div>
       <button id="fsBtn" class="ghost small" title="Toggle fullscreen (F11)">⛶ Fullscreen</button>
       <button id="soundBtn" class="ghost small" title="Toggle sound">🔊 Sound</button>
     </div>
@@ -74,6 +79,7 @@
           <textarea id="pgnInput" rows="5" spellcheck="false" placeholder="Paste a game's PGN here, for example one copied from chess.com"></textarea>
           <div class="pgn-err" id="pgnErr" hidden></div>
           <button id="pgnLoadBtn" type="button">📋 Load and review game</button>
+          <button id="pgnClipBtn" type="button">🎬 Make a clip of this game</button>
         </div>
         <div class="bots" id="bots"></div>
         <div class="watch" id="watchBox" hidden>
@@ -168,7 +174,62 @@
     </div>
   </div>
 
+  <div class="modal" id="clipModal" hidden>
+    <div class="modal-card clip-card" role="dialog" aria-labelledby="clipTitle">
+      <button id="clipClose" class="ghost small clip-x" aria-label="Close" title="Close">✕</button>
+      <div class="clip-view">
+        <canvas id="clipCanvas" width="1080" height="1080"></canvas>
+        <video id="clipVideo" controls loop playsinline hidden></video>
+      </div>
+      <div class="clip-form">
+        <h2 id="clipTitle">Make a clip</h2>
+        <div id="clipFields">
+          <div class="pgn-box">
+            <textarea id="clipPgn" rows="4" spellcheck="false" aria-label="Game PGN" placeholder="Paste a game's PGN here, for example one copied from chess.com"></textarea>
+            <div class="pgn-err" id="clipErr" hidden></div>
+          </div>
+          <h3>Shape</h3>
+          <div class="seg" data-clip="shape">
+            <button type="button" data-v="tall" title="For TikTok, Reels and Shorts">Tall 9:16</button>
+            <button type="button" data-v="square">Square 1:1</button>
+            <button type="button" data-v="wide" title="For YouTube. Also lists the moves">Wide 16:9</button>
+          </div>
+          <h3>Speed</h3>
+          <div class="seg" data-clip="speed">
+            <button type="button" data-v="slow">🐢 Slow</button>
+            <button type="button" data-v="normal">Normal</button>
+            <button type="button" data-v="fast">⚡ Fast</button>
+          </div>
+          <h3>Board style</h3>
+          <div class="seg" data-clip="theme">
+            <button type="button" data-v="cosmic">Cosmic</button>
+            <button type="button" data-v="classical">Classical</button>
+            <button type="button" data-v="chesscom">Chess.com</button>
+          </div>
+          <h3>Seen from</h3>
+          <div class="seg" data-clip="side">
+            <button type="button" data-v="0">♔ White</button>
+            <button type="button" data-v="1">♚ Black</button>
+          </div>
+          <div class="clip-switches">
+            <label class="switch"><input type="checkbox" id="clipMarks" role="switch"><span class="track"><span class="thumb"></span></span><span>Move ratings</span></label>
+            <label class="switch"><input type="checkbox" id="clipSound" role="switch"><span class="track"><span class="thumb"></span></span><span>Sound</span></label>
+          </div>
+        </div>
+        <div class="clip-note" id="clipNote" aria-live="polite"></div>
+        <progress id="clipBar" max="1" value="0" hidden aria-label="Clip progress"></progress>
+        <div class="modal-actions">
+          <button id="clipCancel" type="button" hidden>Cancel</button>
+          <button id="clipBack" type="button" hidden>Change settings</button>
+          <button id="clipGo" type="button" class="primary">🎬 Create clip</button>
+          <button id="clipSave" type="button" class="primary" hidden>⬇ Save video</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script src="engine.js"></script>
+  <script src="clip.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -119,16 +119,50 @@
     '<path class="pc-fill" d="M47 28V21h-6v-6h6V8h6v7h6v6h-6v7z"/>' +
     '<path class="pc-line" d="M50 34v20"/>',
   ];
-  const PIECE_DEFS =
-    '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>' +
-    '<linearGradient id="pcGradW" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stop-color="#ffffff"/>' +
-    '<stop offset="0.55" stop-color="#f1ecfb"/><stop offset="1" stop-color="#c9bfe3"/></linearGradient>' +
-    '<linearGradient id="pcGradB" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stop-color="#5b4b8a"/>' +
-    '<stop offset="0.5" stop-color="#2c2347"/><stop offset="1" stop-color="#140f22"/></linearGradient>' +
-    '</defs></svg>';
-  document.body.insertAdjacentHTML('afterbegin', PIECE_DEFS);
+  // Board styles: square, highlight and piece colours for the board, and the backdrop used in video clips.
+  // Each piece colour is [three gradient stops], outline, inner line, detail (eye), shine.
+  const THEMES = {
+    cosmic: { name: 'Cosmic', light: '#e9e4f5', dark: '#7b6fb0', last: 'rgba(155, 220, 255, 0.45)', prev: 'rgba(155, 220, 255, 0.2)',
+      sel: 'rgba(255, 214, 102, 0.6)', dot: 'rgba(30, 20, 70, 0.32)', frame: 'rgba(139, 123, 255, 0.25)',
+      w: [['#ffffff', '#f1ecfb', '#c9bfe3'], '#2a2140', '#2a2140', '#2a2140', 'rgba(255, 255, 255, 0.9)'],
+      b: [['#5b4b8a', '#2c2347', '#140f22'], '#0c0915', 'rgba(169, 155, 224, 0.75)', '#cfc3ff', 'rgba(205, 190, 255, 0.55)'],
+      video: { bg: ['#2a1f5c', '#0e1028', '#0b2536'], stars: true, text: '#eef0ff', muted: '#a4aad2', chip: 'rgba(255,255,255,0.12)',
+        card: '#1a1d3f', avatarW: '#8c86b8', avatarB: '#4a3f78' } },
+    classical: { name: 'Classical', light: '#f0d9b5', dark: '#b58863', last: 'rgba(170, 190, 30, 0.45)', prev: 'rgba(170, 190, 30, 0.22)',
+      sel: 'rgba(60, 120, 50, 0.5)', dot: 'rgba(40, 60, 20, 0.35)', frame: 'rgba(92, 56, 28, 0.95)',
+      w: [['#fffef9', '#fbf3e1', '#e6d5ae'], '#33241a', '#33241a', '#33241a', 'rgba(255, 255, 255, 0.9)'],
+      b: [['#4b3b30', '#271c15', '#100a07'], '#0b0705', 'rgba(222, 190, 142, 0.8)', '#ecd3a8', 'rgba(255, 226, 184, 0.45)'],
+      video: { bg: ['#4a2f1c', '#2a1a10', '#1a100a'], text: '#fbf1e0', muted: '#cbb294', chip: 'rgba(255,235,205,0.14)',
+        card: '#3a2417', avatarW: '#b58863', avatarB: '#5e4029' } },
+    chesscom: { name: 'Chess.com', light: '#ebecd0', dark: '#739552', last: 'rgba(255, 255, 51, 0.5)', prev: 'rgba(255, 255, 51, 0.22)',
+      sel: 'rgba(255, 255, 51, 0.5)', dot: 'rgba(0, 0, 0, 0.16)', frame: 'rgba(0, 0, 0, 0.25)',
+      w: [['#ffffff', '#f9f9f9', '#e6e5e3'], '#4a4745', '#6b6866', '#4a4745', 'rgba(255, 255, 255, 0.9)'],
+      b: [['#686461', '#565250', '#43403d'], '#22201e', '#a5a19e', '#d6d3d0', 'rgba(255, 255, 255, 0.28)'],
+      video: { bg: ['#302e2b', '#302e2b'], text: '#ffffff', muted: '#a9a7a4', chip: 'rgba(255,255,255,0.12)',
+        card: '#262421', avatarW: '#81b64c', avatarB: '#5d5a56' } },
+  };
+  const themeVars = T => {
+    const v = { light: T.light, dark: T.dark, last: T.last, prev: T.prev, sel: T.sel, dot: T.dot, frame: T.frame };
+    for (const c of ['w', 'b']) {
+      const [grad, stroke, line, detail, shine] = T[c];
+      Object.assign(v, { [`${c}1`]: grad[0], [`${c}2`]: grad[1], [`${c}3`]: grad[2], [`${c}-stroke`]: stroke, [`${c}-line`]: line, [`${c}-detail`]: detail, [`${c}-shine`]: shine });
+    }
+    return Object.entries(v).map(([k, x]) => [/^[wb]\d|^[wb]-/.test(k) ? `--pc-${k}` : `--${k}`, x]);
+  };
+  const gradient = (id, stop) => `<linearGradient id="${id}" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" style="stop-color:${stop(1)}"/>` +
+    `<stop offset="0.55" style="stop-color:${stop(2)}"/><stop offset="1" style="stop-color:${stop(3)}"/></linearGradient>`;
+  document.body.insertAdjacentHTML('afterbegin', '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>' +
+    gradient('pcGradW', n => `var(--pc-w${n})`) + gradient('pcGradB', n => `var(--pc-b${n})`) + '</defs></svg>');
   const pieceSvg = (type, color) =>
     `<svg class="pc pc-${color === WHITE ? 'w' : 'b'}" viewBox="0 0 100 100" aria-hidden="true">${PIECE_ART[type]}</svg>`;
+  // The same piece as a stand-alone picture, with its colours written in, for drawing on a video frame.
+  const pieceImage = (T, type, color) => {
+    const [grad, stroke, line, detail, shine] = T[color === WHITE ? 'w' : 'b'];
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 100 100"><defs>' + gradient('g', n => grad[n - 1]) + '</defs><style>' +
+      `.pc-fill{fill:url(#g);stroke:${stroke};stroke-width:2.6;stroke-linejoin:round}` +
+      `.pc-line,.pc-shine{fill:none;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}.pc-line{stroke:${line}}.pc-shine{stroke:${shine}}` +
+      `.pc-detail{fill:${detail}}</style>${PIECE_ART[type]}</svg>`;
+  };
   const PIECE_NAME = ['', 'pawn', 'knight', 'bishop', 'rook', 'queen', 'king'];
   const VALUE = [0, 1, 3, 3, 5, 9, 0];
 
@@ -160,6 +194,7 @@
     thinking: false, pendingPromo: null,
     soundOn: store.get('sound', true),
     markersOn: store.get('markers', true),
+    theme: Object.hasOwn(THEMES, store.get('theme', '')) ? store.get('theme', '') : 'cosmic',
     customMarks: store.get('customMarks', false),
     // Bot vs bot: mode is the setup choice; watch holds { [WHITE]: botIndex, [BLACK]: botIndex } during a match.
     mode: store.get('mode', 'play'),
@@ -221,6 +256,7 @@
       if (eng.pending.size && eng.w) { eng.w.terminate(); eng.start(); }
       eng.pending.clear();
     };
+    eng.stop = () => { if (eng.w) eng.w.terminate(); eng.w = null; eng.pending.clear(); };
     eng.clear = () => { if (eng.w) eng.w.postMessage({ type: 'clear' }); else C.clearTT(); };
     eng.start();
     return eng;
@@ -268,12 +304,6 @@
   const lineUci = () => (G.future.length ? G.uci.concat(G.future.map(f => f.uci)) : G.uci);
   const lineSan = () => (G.future.length ? G.san.concat(G.future.map(f => f.san)) : G.san);
 
-  function positionAt(ply) {
-    const p = new C.Position(G.startFen), line = lineUci();
-    for (let k = 0; k < ply; k++) p.makeMove(p.moveFromUci(line[k]));
-    return p;
-  }
-
   function resetReview(keepPlies) {
     reviewEngine.cancel();
     G.reviewBusy = false;
@@ -304,9 +334,17 @@
     });
   }
 
-  function isSacrifice(j) {
-    const pos = positionAt(j);
-    const m = pos.moveFromUci(lineUci()[j]);
+  // Rating works on any line of moves: { startFen, uci, san, analysis }.
+  const gameLine = () => ({ startFen: G.startFen, uci: lineUci(), san: lineSan(), analysis: G.analysis });
+  function linePosition(line, ply) {
+    const p = new C.Position(line.startFen);
+    for (let k = 0; k < ply; k++) p.makeMove(p.moveFromUci(line.uci[k]));
+    return p;
+  }
+
+  function isSacrifice(line, j) {
+    const pos = linePosition(line, j);
+    const m = pos.moveFromUci(line.uci[j]);
     if (!m || C.movePromo(m)) return 0;
     const from = C.moveFrom(m), to = C.moveTo(m), mover = pos.side;
     const t = C.typeOf(pos.board[from]);
@@ -323,32 +361,37 @@
 
   // Material balance (centipawns) for the side making move j, before it moves. A sacrifice
   // only counts as brilliant when that side wasn't already well ahead.
-  function materialLead(j) {
-    const pos = positionAt(j);
+  function materialLead(line, j) {
+    const pos = linePosition(line, j);
     let lead = 0;
     for (const p of pos.board) if (p) lead += (C.colorOf(p) === pos.side ? 1 : -1) * C.VAL[C.typeOf(p)];
     return lead;
   }
 
-  const isRecapture = j => {
-    const san = lineSan(), uci = lineUci();
+  const isRecapture = ({ san, uci }, j) => {
     return j > 0 && san[j].includes('x') && san[j - 1].includes('x') && uci[j].slice(2, 4) === uci[j - 1].slice(2, 4);
   };
 
   function classify(j) {
-    const A = G.analysis[j], B = G.analysis[j + 1];
-    if (!A || !B || A.failed || B.failed || G.marks[j]) return;
-    const line = lineUci(), uci = line[j];
+    if (G.marks[j]) return;
+    const mk = rateMove(gameLine(), j);
+    if (mk) G.marks[j] = mk;
+  }
+
+  function rateMove(line, j) {
+    const A = line.analysis[j], B = line.analysis[j + 1];
+    if (!A || !B || A.failed || B.failed) return null;
+    const uci = line.uci[j];
     const bestS = A.score;
     const played = uci === A.best ? bestS : -B.score;
     const loss = Math.max(0, winProb(bestS) - winProb(played));
     const isBest = uci === A.best || loss < 0.004;
     let cls, sac = 0;
     const onlyMove = A.second != null && winProb(bestS) - winProb(A.second) >= 0.18;
-    if (G.startFen === C.START_FEN && C.isBookMove(line.slice(0, j).join(' '), uci)) cls = 'book';
+    if (line.startFen === C.START_FEN && C.isBookMove(line.uci.slice(0, j).join(' '), uci)) cls = 'book';
     else if (A.legalCount === 1) cls = 'forced';
-    else if (loss <= 0.02 && winProb(played) >= 0.5 && materialLead(j) < 300 && (sac = isSacrifice(j))) cls = 'brilliant';
-    else if (isBest && onlyMove && winProb(bestS) >= 0.35 && !isRecapture(j)) cls = 'great';
+    else if (loss <= 0.02 && winProb(played) >= 0.5 && materialLead(line, j) < 300 && (sac = isSacrifice(line, j))) cls = 'brilliant';
+    else if (isBest && onlyMove && winProb(bestS) >= 0.35 && !isRecapture(line, j)) cls = 'great';
     else if (isBest) cls = 'best';
     else if (loss <= 0.02) cls = 'excellent';
     else if (loss <= 0.05) cls = 'good';
@@ -364,10 +407,10 @@
       (bestS > C.MATE_BOUND && winProb(played) < 0.8))) extra = 'catastrophe';
     let bestSan = null;
     if (A.best && !isBest) {
-      const p = positionAt(j), bm = p.moveFromUci(A.best);
+      const p = linePosition(line, j), bm = p.moveFromUci(A.best);
       if (bm) bestSan = p.san(bm);
     }
-    G.marks[j] = { cls, extra, loss, bestSan, at: Date.now() };
+    return { cls, extra, loss, bestSan, at: Date.now() };
   }
 
   function coachRow(j) {
@@ -388,11 +431,11 @@
     $('coach').innerHTML = [n - 2, n - 1].filter(j => j >= 0).map(coachRow).join('');
   }
 
-  function reviewStats() {
+  function reviewStats(marks = G.marks, sideOf = sideAt) {
     const stats = [{ counts: {}, acc: [] }, { counts: {}, acc: [] }];
-    G.marks.forEach((mk, j) => {
+    marks.forEach((mk, j) => {
       if (!mk) return;
-      const st = stats[sideAt(j)];
+      const st = stats[sideOf(j)];
       const cls = markCls(mk);
       st.counts[cls] = (st.counts[cls] || 0) + 1;
       const acc = mk.cls === 'book' || mk.cls === 'forced' ? 100
@@ -402,6 +445,8 @@
     return stats;
   }
 
+  const avg = a => (a.length ? (a.reduce((x, y) => x + y, 0) / a.length).toFixed(1) : '–');
+
   function renderStats() {
     const el = $('modalStats');
     const st = reviewStats();
@@ -410,7 +455,6 @@
     const colA = byColour ? WHITE : G.playerColor, colB = colA ^ 1;
     const you = st[colA], bot = st[colB];
     const headA = byColour ? escapeHtml(sideName(WHITE)) : 'You', headB = byColour ? escapeHtml(sideName(BLACK)) : BOTS[G.botIdx].name;
-    const avg = a => (a.length ? (a.reduce((x, y) => x + y, 0) / a.length).toFixed(1) : '–');
     const done = G.marks.filter(Boolean).length;
     el.innerHTML = `<table class="stats"><thead><tr><th></th><th>${headA}</th><th>${headB}</th></tr></thead><tbody>
       <tr class="acc"><td>Accuracy</td><td>${avg(you.acc)}</td><td>${avg(bot.acc)}</td></tr>
@@ -989,7 +1033,10 @@
     const headers = {};
     const tagRe = /\[\s*(\w+)\s+"((?:[^"\\]|\\.)*)"\s*\]/g;
     let body = text.replace(tagRe, (_, k, v) => { headers[k] = v.replace(/\\(.)/g, '$1'); return ' '; });
-    body = body.replace(/\{[^}]*\}/g, ' ').replace(/;[^\n]*/g, ' ');
+    body = body.replace(/\{([^}]*)\}/g, (_, c) => { // comments go, apart from the clock times chess.com puts in them
+      const clk = /\[%clk\s+([\d:.]+)\s*\]/.exec(c);
+      return clk ? ` @${clk[1]} ` : ' ';
+    }).replace(/;[^\n]*/g, ' ');
     for (let prev = ''; prev !== body;) { prev = body; body = body.replace(/\([^()]*\)/g, ' '); } // side lines
     body = body.replace(/\$\d+/g, ' ');
     const fen = headers.FEN || C.START_FEN;
@@ -997,6 +1044,7 @@
     try { pos = new C.Position(fen); } catch { return { error: 'The FEN in this PGN is not a valid position.' }; }
     const moves = [];
     for (let tok of body.split(/\s+/)) {
+      if (tok[0] === '@') { if (moves.length) moves[moves.length - 1].clk = tok.slice(1); continue; }
       tok = tok.replace(/^\d+\.+/, '');
       if (!tok || /^(1-0|0-1|1\/2-1\/2|½-½|\*)$/.test(tok)) continue;
       const m = matchSan(pos, tok);
@@ -1011,6 +1059,25 @@
     return { headers, fen, moves };
   }
 
+  // Players, ratings and result from a PGN's headers.
+  function gameInfo(res) {
+    const h = res.headers;
+    const clean = v => (v && v !== '?' ? v : '');
+    const result = clean(h.Result) && h.Result !== '*' ? h.Result : '';
+    return {
+      names: { [WHITE]: clean(h.White) || 'White', [BLACK]: clean(h.Black) || 'Black' },
+      elos: { [WHITE]: clean(h.WhiteElo), [BLACK]: clean(h.BlackElo) },
+      result, plies: res.moves.length,
+      end: clean(h.Termination) || (result ? `result ${result}` : ''),
+      event: [clean(h.Event), clean(h.Date) && h.Date.replace(/\./g, '-')].filter(Boolean).join(' · '),
+    };
+  }
+  // chess.com links name the account that copied the game: show the board from that side.
+  function pgnSide(h) {
+    const who = (/[?&]username=([^&\s"]+)/i.exec(h.Link || '') || [])[1];
+    return who && who.toLowerCase() === (h.Black || '').toLowerCase() ? BLACK : WHITE;
+  }
+
   function loadPgn() {
     const text = $('pgnInput').value;
     const err = msg => { $('pgnErr').textContent = msg; $('pgnErr').hidden = !msg; };
@@ -1023,22 +1090,11 @@
     G.gameId++;
     resetReview(0);
     G.analysis = []; G.marks = []; G.popped = new Set();
-    const h = res.headers;
-    const clean = v => (v && v !== '?' ? v : '');
-    const result = clean(h.Result) && h.Result !== '*' ? h.Result : '';
-    G.pgn = {
-      names: { [WHITE]: clean(h.White) || 'White', [BLACK]: clean(h.Black) || 'Black' },
-      elos: { [WHITE]: clean(h.WhiteElo), [BLACK]: clean(h.BlackElo) },
-      result, plies: res.moves.length,
-      end: clean(h.Termination) || (result ? `result ${result}` : ''),
-      event: [clean(h.Event), clean(h.Date) && h.Date.replace(/\./g, '-')].filter(Boolean).join(' · '),
-    };
+    G.pgn = Object.assign(gameInfo(res), { text });
     G.startFen = res.fen;
     G.pos = new C.Position(res.fen);
     G.future = res.moves;
-    // chess.com links name the account that copied the game: show the board from that side.
-    const who = (/[?&]username=([^&\s"]+)/i.exec(h.Link || '') || [])[1];
-    G.playerColor = who && who.toLowerCase() === (h.Black || '').toLowerCase() ? BLACK : WHITE;
+    G.playerColor = pgnSide(res.headers);
     G.lastMove = null; G.evalCp = 0;
     render();
     requestReview();
@@ -1502,14 +1558,294 @@
   });
   $('modalMenu').onclick = goToMenu;
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { $('modal').hidden = true; deselect(); }
+    if (e.key === 'Escape') { $('modal').hidden = true; $('themePop').hidden = true; if (!clip.job) closeClip(); deselect(); }
     const typing = /^(TEXTAREA|INPUT|SELECT)$/.test((e.target && e.target.tagName) || '');
-    if (both() && G.started && !typing && $('modal').hidden) {
+    if (both() && G.started && !typing && $('modal').hidden && $('clipModal').hidden) {
       const step = { ArrowLeft: G.uci.length - 1, ArrowRight: G.uci.length + 1, Home: 0, End: lineUci().length }[e.key];
       if (step != null) { e.preventDefault(); goTo(step); }
     }
     if (e.key === 'F11') { e.preventDefault(); toggleFullscreen(); }
   });
+
+  // ---------------- Board style ----------------
+  function applyTheme() {
+    for (const [k, v] of themeVars(THEMES[G.theme])) document.documentElement.style.setProperty(k, v);
+    document.querySelectorAll('#themePop button').forEach(b => {
+      b.classList.toggle('active', b.dataset.theme === G.theme);
+      b.setAttribute('aria-pressed', b.dataset.theme === G.theme);
+    });
+  }
+  $('themePop').innerHTML = Object.entries(THEMES).map(([id, T]) =>
+    `<button type="button" data-theme="${id}" style="${themeVars(T).map(([k, v]) => `${k}:${v}`).join(';')}">
+      <span class="mini"><i>${pieceSvg(KING, BLACK)}</i><i>${pieceSvg(5, WHITE)}</i><i>${pieceSvg(2, WHITE)}</i><i>${pieceSvg(PAWN, BLACK)}</i></span>${T.name}</button>`).join('');
+  $('themePop').addEventListener('click', e => {
+    const b = e.target.closest('[data-theme]');
+    if (!b) return;
+    G.theme = b.dataset.theme;
+    store.set('theme', G.theme);
+    applyTheme();
+  });
+  $('themeBtn').onclick = () => { $('themePop').hidden = !$('themePop').hidden; };
+  document.addEventListener('pointerdown', e => { if (!e.target.closest('.pop-anchor')) $('themePop').hidden = true; });
+  applyTheme();
+
+  // ---------------- Clip maker: a PGN becomes a video ----------------
+  const clip = Object.assign({ speed: 'normal', shape: 'tall', marks: true, sound: true }, store.get('clip', {}), {
+    side: WHITE, theme: G.theme, // chosen each time the window opens
+    game: null, // the parsed PGN
+    auto: '',   // text filled in from the board, replaced next time unless it was edited
+    job: null,  // AbortController while a clip is being made
+    done: null, // { blob, url, name }
+    rated: { key: '', analysis: [] }, view: 0,
+  });
+  const RATERS = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) >> 1));
+  const mmss = s => `${Math.floor(s / 60)}:${String(Math.round(s) % 60).padStart(2, '0')}`;
+  const clipKey = res => res.fen + '|' + res.moves.map(m => m.uci).join(' ');
+
+  // The game on the board as a PGN, or '' if no move has been played.
+  function currentPgn() {
+    const sans = lineSan();
+    if (!sans.length) return '';
+    if (G.pgn && G.pgn.plies === sans.length) return G.pgn.text;
+    const bots = [WHITE, BLACK].map(botIdxFor);
+    const names = bots.map((i, c) => (G.pgn ? G.pgn.names[c] : i >= 0 ? botLabel(BOTS[i]) : both() ? colorWord(c) : 'You'));
+    const tags = { White: names[WHITE], Black: names[BLACK], Result: G.over ? G.over.result : '*' };
+    bots.forEach((i, c) => { if (i >= 0) tags[colorWord(c) + 'Elo'] = String(BOTS[i].elo); });
+    if (G.over) tags.Termination = G.over.winner === -1 ? `Drawn by ${G.over.reason}` : `${names[G.over.winner]} won by ${G.over.reason}`;
+    if (G.startFen !== C.START_FEN) tags.FEN = G.startFen;
+    let n = +G.startFen.split(' ')[5] || 1, side = startSide(), text = '';
+    sans.forEach((s, i) => {
+      if (side === WHITE || !i) text += `${n}${side === WHITE ? '.' : '...'} `;
+      text += s + ' ';
+      if (side === BLACK) n++;
+      side ^= 1;
+    });
+    return Object.entries(tags).map(([k, v]) => `[${k} "${v.replace(/["\\]/g, '\\$&')}"]`).join('\n') + `\n\n${text}${tags.Result}`;
+  }
+
+  // Everything the video needs to know about the game. `analysis` is null for a clip without ratings.
+  function clipGame(res, analysis) {
+    const pos = new C.Position(res.fen), info = gameInfo(res), line = {
+      startFen: res.fen, uci: res.moves.map(m => m.uci), san: res.moves.map(m => m.san), analysis: analysis || [],
+    };
+    const tidy = clk => clk.replace(/^0+:(?=\d\d?:)/, '').replace(/^0(?=\d:)/, '');
+    const checkAt = () => (pos.inCheck() ? pos.kingSq[pos.side] : -1);
+    const base = +(res.headers.TimeControl || '').split('+')[0];
+    let clocks = res.moves.some(m => m.clk) && base ? [mmss(base), mmss(base)] : null;
+    const game = { boards: [Array.from(pos.board)], plies: [], startCheck: checkAt(), names: info.names, elos: info.elos, clocks,
+      title: `${info.names[WHITE]} vs ${info.names[BLACK]}`, sub: info.event };
+    let no = +res.fen.split(' ')[5] || 1, cp = 0;
+    const marks = [], sides = [];
+    res.moves.forEach((mv, i) => {
+      const m = pos.moveFromUci(mv.uci), from = C.moveFrom(m), to = C.moveTo(m), flags = C.moveFlags(m), color = pos.side;
+      const slides = [[to, from]];
+      if (flags & C.F_CASTLE) slides.push((to & 7) === 6 ? [to - 1, to + 1] : [to + 1, to - 2]);
+      pos.makeMove(m);
+      if (mv.clk) { clocks = (clocks || ['', '']).slice(); clocks[color] = tidy(mv.clk); }
+      const A = line.analysis[i + 1];
+      if (A && !A.failed && A.score != null) cp = pos.side === WHITE ? A.score : -A.score;
+      const mk = analysis ? rateMove(line, i) : null;
+      marks.push(mk); sides.push(color);
+      const check = checkAt(), last = i === res.moves.length - 1;
+      game.boards.push(Array.from(pos.board));
+      game.plies.push({ from, to, slides, check, san: mv.san, no, color, clocks, mark: mk ? markCls(mk) : null, cp: analysis ? cp : null,
+        kind: last && pos.status().over ? 'end' : check >= 0 ? 'check' : flags & C.F_CAP ? 'cap' : 'move' });
+      if (color === BLACK) no++;
+    });
+    const st = pos.status();
+    const score = st.over ? st.result : info.result, winner = score === '1-0' ? WHITE : score === '0-1' ? BLACK : -1;
+    const how = st.over ? `by ${st.reason}` : (/\b(?:won|drawn)\s+(.+)/i.exec(info.end) || [])[1] || (info.end.startsWith('result') ? '' : info.end);
+    const stats = analysis && reviewStats(marks, j => sides[j]);
+    game.result = {
+      title: winner >= 0 ? `${info.names[winner]} wins` : score ? 'Draw' : 'To be continued',
+      sub: [score, how].filter(Boolean).join(' · '),
+      acc: stats ? [avg(stats[WHITE].acc), avg(stats[BLACK].acc)] : null,
+    };
+    return game;
+  }
+
+  const clipLook = () => ({ theme: THEMES[clip.theme], shape: clip.shape, speed: clip.speed, flipped: clip.side === BLACK, marks: MARKS, C,
+    art: (type, color) => pieceImage(THEMES[clip.theme], type, color) });
+
+  // Ratings already worked out for this game: by an earlier clip, or because it is on the board.
+  function knownRatings(res) {
+    const key = clipKey(res);
+    if (clip.rated.key !== key) clip.rated = { key, analysis: [] };
+    if (G.startFen === res.fen && lineUci().join(' ') === res.moves.map(m => m.uci).join(' ')) {
+      G.analysis.forEach((x, i) => { if (x && !x.failed && !clip.rated.analysis[i]) clip.rated.analysis[i] = x; });
+    }
+    return clip.rated.analysis;
+  }
+
+  // Rate every position of the game, several at once.
+  function rateGame(res, signal, onProgress) {
+    const uci = res.moves.map(m => m.uci), out = knownRatings(res), todo = [];
+    for (let i = 0; i <= uci.length; i++) if (!out[i]) todo.push(i);
+    const total = uci.length + 1;
+    if (!todo.length) return Promise.resolve(out);
+    return new Promise((ok, bad) => {
+      const pool = Array.from({ length: Math.min(RATERS, todo.length) }, makeEngine);
+      let busy = 0;
+      const stop = () => pool.forEach(e => e.stop());
+      signal.addEventListener('abort', () => { stop(); bad(new DOMException('Cancelled', 'AbortError')); }, { once: true });
+      const next = eng => {
+        if (signal.aborted) return;
+        if (!todo.length) { if (!busy) { stop(); ok(out); } return; }
+        const i = todo.shift();
+        busy++;
+        eng.ask({ type: 'analyze', startFen: res.fen, moves: uci.slice(0, i), opts: REVIEW_OPTS }, r => {
+          busy--;
+          out[i] = r || { failed: true };
+          onProgress((total - todo.length - busy) / total, total - todo.length - busy, total);
+          next(eng);
+        });
+      };
+      pool.forEach(next);
+    });
+  }
+
+  const clipNote = (msg, bad) => { $('clipNote').textContent = msg; $('clipNote').classList.toggle('bad', !!bad); };
+
+  function renderClip() {
+    document.querySelectorAll('[data-clip]').forEach(seg => seg.querySelectorAll('button').forEach(b =>
+      b.classList.toggle('active', b.dataset.v === String(clip[seg.dataset.clip]))));
+    $('clipMarks').checked = clip.marks;
+    $('clipSound').checked = clip.sound;
+    const busy = !!clip.job, done = !!clip.done;
+    $('clipFields').hidden = busy || done;
+    $('clipBar').hidden = $('clipCancel').hidden = !busy;
+    $('clipGo').hidden = busy || done;
+    $('clipGo').disabled = !clip.game;
+    $('clipSave').hidden = $('clipBack').hidden = !done;
+    $('clipCanvas').hidden = done; $('clipVideo').hidden = !done;
+    if (busy || done) return;
+    if (clip.game) {
+      const plies = clip.game.moves.length, len = CosmicClip.timeline(clip.game.moves.map(() => ({})), clip.speed).total;
+      const known = knownRatings(clip.game).filter(Boolean).length;
+      const wait = clip.marks ? Math.ceil(((plies + 1 - known) * 0.75) / RATERS) : 0;
+      clipNote(`${plies} moves, about ${mmss(len)} of video.${wait > 2 ? ` Rating the moves first takes around ${wait} seconds.` : ''}`);
+    } else clipNote('');
+    previewClip();
+  }
+
+  // Still picture of the finished layout: the last position of the game.
+  async function previewClip() {
+    const view = ++clip.view;
+    const res = clip.game || { headers: {}, fen: C.START_FEN, moves: [] };
+    try {
+      const game = clipGame(res, null);
+      if (clip.marks) game.plies.forEach(p => { p.cp = 0; }); // keeps room for the eval bar
+      const sc = await CosmicClip.scene(game, clipLook());
+      if (view !== clip.view || clip.job || clip.done) return;
+      const cv = $('clipCanvas');
+      cv.width = sc.W; cv.height = sc.H;
+      sc.draw(cv.getContext('2d', { alpha: false }), { k: res.moves.length, age: 9, out: 0 });
+    } catch (e) { if (view === clip.view) clipNote(e.message, true); }
+  }
+
+  function readClipPgn() {
+    const text = $('clipPgn').value.trim(), res = text ? parsePgn(text) : null;
+    clip.game = res && !res.error ? res : null;
+    $('clipErr').textContent = (res && res.error) || '';
+    $('clipErr').hidden = !(res && res.error);
+    if (clip.game) clip.side = pgnSide(res.headers);
+  }
+
+  function dropClip() {
+    if (clip.done) { $('clipVideo').pause(); $('clipVideo').removeAttribute('src'); $('clipVideo').load(); URL.revokeObjectURL(clip.done.url); }
+    clip.done = null;
+  }
+
+  function openClip(text) {
+    $('modal').hidden = true;
+    dropClip();
+    const box = $('clipPgn'), own = box.value.trim() && box.value !== clip.auto;
+    const fill = text || (own ? '' : currentPgn());
+    if (fill || !own) box.value = clip.auto = fill;
+    readClipPgn();
+    // A game taken from the board is shown the way the board is turned.
+    if (fill && !text) clip.side = flipped() ? BLACK : WHITE;
+    clip.theme = G.theme;
+    $('clipModal').hidden = false;
+    renderClip();
+  }
+  function closeClip() {
+    if ($('clipModal').hidden) return;
+    if (clip.job) clip.job.abort();
+    dropClip();
+    $('clipModal').hidden = true;
+  }
+
+  async function createClip() {
+    if (!clip.game || clip.job) return;
+    const job = clip.job = new AbortController(), res = clip.game;
+    const progress = v => { $('clipBar').value = v; };
+    progress(0);
+    renderClip();
+    let failed = '';
+    try {
+      let analysis = null;
+      if (clip.marks) {
+        clipNote('Rating the moves…');
+        analysis = await rateGame(res, job.signal, (v, n, total) => { progress(v * 0.5); clipNote(`Rating the moves… ${n} of ${total}`); });
+      }
+      const from = clip.marks ? 0.5 : 0;
+      clipNote('Making the video…');
+      const game = clipGame(res, analysis), sc = await CosmicClip.scene(game, clipLook());
+      const out = await CosmicClip.make(sc, { canvas: $('clipCanvas'), sound: clip.sound, signal: job.signal, onProgress: v => {
+        progress(from + v * (1 - from));
+        clipNote(`Making the video… ${Math.round(v * 100)}%`);
+      } });
+      if (job.signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+      const name = `${game.title} chess clip`.replace(/[^\p{L}\p{N} _-]/gu, '').slice(0, 80) + '.mp4';
+      clip.done = { blob: out.blob, url: URL.createObjectURL(out.blob), name };
+      const v = $('clipVideo');
+      v.src = clip.done.url;
+      clipNote(`Your clip is ready: ${mmss(sc.time.total)}, ${(out.blob.size / 1e6).toFixed(1)} MB.` +
+        (clip.sound && !out.sound ? ' It has no sound, because this browser can\'t record it.' : ''));
+    } catch (e) {
+      if (e.name !== 'AbortError') failed = e.message || 'The video could not be made.';
+    }
+    clip.job = null;
+    if ($('clipModal').hidden) { dropClip(); return; }
+    renderClip();
+    if (failed) clipNote(failed, true);
+    else if (clip.done) $('clipVideo').play().catch(() => { /* waits for the play button */ });
+  }
+
+  async function saveClip() {
+    const d = clip.done;
+    if (!d) return;
+    // On claude.ai the page has to ask its host to save a file; everywhere else a normal download works.
+    const host = window.claude && window.claude.use ? await window.claude.use('downloads') : null;
+    if (host) {
+      try { await host.save({ filename: d.name, data: d.blob }); } catch (e) { if (!e || e.code !== 'declined') clipNote(`The video wasn't saved. ${(e && e.message) || ''}`, true); }
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = d.url; a.download = d.name;
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+
+  const saveClipPrefs = () => store.set('clip', { speed: clip.speed, shape: clip.shape, marks: clip.marks, sound: clip.sound });
+  document.querySelectorAll('[data-clip]').forEach(seg => seg.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const k = seg.dataset.clip;
+    clip[k] = k === 'side' ? +b.dataset.v : b.dataset.v;
+    saveClipPrefs();
+    renderClip();
+  }));
+  $('clipMarks').addEventListener('change', e => { clip.marks = e.target.checked; saveClipPrefs(); renderClip(); });
+  $('clipSound').addEventListener('change', e => { clip.sound = e.target.checked; saveClipPrefs(); });
+  $('clipPgn').addEventListener('input', () => { readClipPgn(); renderClip(); });
+  $('clipBtn').onclick = () => openClip();
+  $('pgnClipBtn').onclick = () => openClip($('pgnInput').value.trim());
+  $('clipClose').onclick = closeClip;
+  $('clipCancel').onclick = () => { if (clip.job) clip.job.abort(); };
+  $('clipBack').onclick = () => { dropClip(); renderClip(); };
+  $('clipGo').onclick = createClip;
+  $('clipSave').onclick = saveClip;
 
   // Debug/testing handle.
   window.cosmicChess = { G, C, applyUci: u => { const m = G.pos.moveFromUci(u); if (m) applyMove(m); return !!m; } };
