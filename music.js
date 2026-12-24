@@ -4,9 +4,10 @@ function CosmicMusicModule() {
   const RATE = 48000, TAU = Math.PI * 2;
 
   // Songs that come with the app, stored in songs/<id>.js. `first` is the time of the first beat, and `from` is the beat
-  // the first move of a clip lands on: here the first drop, straight after the song goes quiet.
+  // the first move of a clip lands on, the first drop. `seconds` leaves out the fade or silence at the end.
   const TRACKS = [
-    { id: 'raya', name: 'Montagem Raya', note: 'Brazilian phonk', bpm: 110, first: 0, from: 9.27, seconds: 97.8, rms: 0.5 },
+    { id: 'raya', name: 'Montagem Raya', note: 'Brazilian phonk', bpm: 110, first: 0, from: 9.27, seconds: 96.55, rms: 0.5 },
+    { id: 'rugada', name: 'Montagem Rugada', note: 'Brazilian phonk', bpm: 130, first: 0.17, from: 8.01, seconds: 89.25, rms: 0.333 },
   ];
 
   const noise = seed => () => { seed = (seed * 16807) % 2147483647; return seed / 1073741823.5 - 1; };

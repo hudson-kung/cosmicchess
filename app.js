@@ -1760,10 +1760,12 @@
       w.postMessage({ name, args });
     });
   }
-  const decodeSong = async raw => {
+  const decodeSong = async (raw, seconds) => {
     const a = await new OfflineAudioContext(2, 1, CosmicMusic.RATE).decodeAudioData(raw);
-    const keep = Math.min(a.length, 600 * CosmicMusic.RATE); // ten minutes is plenty
-    return { L: a.getChannelData(0).slice(0, keep), R: a.getChannelData(a.numberOfChannels > 1 ? 1 : 0).slice(0, keep), seconds: keep / CosmicMusic.RATE };
+    const L = a.getChannelData(0), R = a.getChannelData(a.numberOfChannels > 1 ? 1 : 0);
+    let keep = Math.min(a.length, Math.round((seconds || 600) * CosmicMusic.RATE)); // ten minutes is plenty
+    while (keep && Math.abs(L[keep - 1]) < 0.003 && Math.abs(R[keep - 1]) < 0.003) keep--; // silence at the end
+    return { L: L.slice(0, keep), R: R.slice(0, keep), seconds: keep / CosmicMusic.RATE };
   };
   // Reads one of the app's songs the first time it is needed.
   function fetchSong(t) {
@@ -1771,7 +1773,7 @@
       const s = document.createElement('script');
       s.src = `songs/${t.id}.js`; s.onload = ok; s.onerror = () => bad(new Error(`The ${t.name} file is missing.`));
       document.head.append(s);
-    }).then(() => decodeSong(Uint8Array.from(atob(window.CosmicSongs[t.id]), c => c.charCodeAt(0)).buffer)).then(pcm => {
+    }).then(() => decodeSong(Uint8Array.from(atob(window.CosmicSongs[t.id]), c => c.charCodeAt(0)).buffer, t.seconds)).then(pcm => {
       delete window.CosmicSongs[t.id];
       Object.assign(t, pcm);
     }).catch(e => { t.ready = null; throw e; }));
