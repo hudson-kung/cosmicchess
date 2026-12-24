@@ -1593,7 +1593,7 @@
   applyTheme();
 
   // ---------------- Clip maker: a PGN becomes a video ----------------
-  const clip = Object.assign({ style: 'edit', music: 'midnight', speed: 'normal', shape: 'tall', marks: true, sound: true }, store.get('clip', {}), {
+  const clip = Object.assign({ style: 'edit', music: 'raya', speed: 'normal', shape: 'tall', marks: true, effects: false }, store.get('clip', {}), {
     side: WHITE, theme: G.theme, // chosen each time the window opens
     game: null, // the parsed PGN
     auto: '',   // text filled in from the board, replaced next time unless it was edited
@@ -1603,7 +1603,7 @@
     song: null, // your own song: { name, L, R, seconds, bpm, first, peak, rms, from }
     playing: null, // the music preview: { id, stop }
   });
-  if (clip.music !== 'none' && !CosmicMusic.TRACKS.some(t => t.id === clip.music)) clip.music = 'midnight';
+  if (clip.music !== 'none' && !CosmicMusic.TRACKS.some(t => t.id === clip.music)) clip.music = 'raya';
   const RATERS = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) >> 1));
   const mmss = s => `${Math.floor(s / 60)}:${String(Math.round(s) % 60).padStart(2, '0')}`;
   const clipKey = res => res.fen + '|' + res.moves.map(m => m.uci).join(' ');
@@ -1699,7 +1699,9 @@
     return game;
   }
 
-  const clipBpm = () => (clip.music === 'none' ? 0 : clip.music === 'song' ? (clip.song ? clip.song.bpm : 0) : CosmicMusic.TRACKS.find(t => t.id === clip.music).bpm);
+  // The chosen music: one of the app's songs, your own, or nothing.
+  const songOf = id => (id === 'song' ? clip.song : CosmicMusic.TRACKS.find(t => t.id === id)) || null;
+  const clipBpm = () => (songOf(clip.music) || { bpm: 0 }).bpm;
   const clipLook = () => ({ theme: THEMES[clip.theme], shape: clip.shape, speed: clip.speed, bpm: clipBpm(), edit: clip.style === 'edit',
     flipped: clip.side === BLACK, marks: MARKS,
     art: (type, color) => pieceImage(THEMES[clip.theme], type, color) });
@@ -1758,8 +1760,28 @@
       w.postMessage({ name, args });
     });
   }
-  // What to play: a built-in track, your song from the chosen point, or nothing.
-  const musicPick = id => (id === 'song' ? { song: clip.song, from: clip.song.from } : { track: id });
+  const decodeSong = async raw => {
+    const a = await new OfflineAudioContext(2, 1, CosmicMusic.RATE).decodeAudioData(raw);
+    const keep = Math.min(a.length, 600 * CosmicMusic.RATE); // ten minutes is plenty
+    return { L: a.getChannelData(0).slice(0, keep), R: a.getChannelData(a.numberOfChannels > 1 ? 1 : 0).slice(0, keep), seconds: keep / CosmicMusic.RATE };
+  };
+  // Reads one of the app's songs the first time it is needed.
+  function fetchSong(t) {
+    return t.ready || (t.ready = new Promise((ok, bad) => {
+      const s = document.createElement('script');
+      s.src = `songs/${t.id}.js`; s.onload = ok; s.onerror = () => bad(new Error(`The ${t.name} file is missing.`));
+      document.head.append(s);
+    }).then(() => decodeSong(Uint8Array.from(atob(window.CosmicSongs[t.id]), c => c.charCodeAt(0)).buffer)).then(pcm => {
+      delete window.CosmicSongs[t.id];
+      Object.assign(t, pcm);
+    }).catch(e => { t.ready = null; throw e; }));
+  }
+  async function musicPick(id) {
+    const s = songOf(id);
+    if (!s) return {};
+    if (!s.L) await fetchSong(s);
+    return { song: { L: s.L, R: s.R, bpm: s.bpm, first: s.first, rms: s.rms }, from: s.from };
+  }
 
   function stopMusic() {
     if (!clip.playing) return;
@@ -1776,8 +1798,9 @@
     try {
       const ctx = actx = actx || new (window.AudioContext || window.webkitAudioContext)();
       ctx.resume();
-      const drop = 240 / (id === 'song' ? clip.song.bpm : CosmicMusic.TRACKS.find(t => t.id === id).bpm);
-      const pcm = await musicWork('soundtrack', [Object.assign({ seconds: drop + 14, drop, lands: [], kinds: [], pieces: false }, musicPick(id))], ctl.signal);
+      const drop = 240 / songOf(id).bpm, pick = await musicPick(id);
+      if (clip.playing !== me) return;
+      const pcm = await musicWork('soundtrack', [Object.assign({ seconds: drop + 14, drop, lands: [], kinds: [], pieces: false }, pick)], ctl.signal);
       if (clip.playing !== me) return;
       const buf = ctx.createBuffer(2, pcm[0].length, CosmicMusic.RATE), src = ctx.createBufferSource();
       pcm.forEach((c, i) => buf.copyToChannel(c, i));
@@ -1787,7 +1810,7 @@
       src.start();
     } catch (e) {
       if (clip.playing === me) { clip.playing = null; renderMusic(); }
-      if (e.name !== 'AbortError') clipNote('The music could not be played here.', true);
+      if (e.name !== 'AbortError') clipNote(/missing/.test(e.message) ? e.message : 'The music could not be played here.', true);
     }
   }
 
@@ -1799,11 +1822,12 @@
     $('tunes').innerHTML = CosmicMusic.TRACKS.map(t => row(t.id, t.name, `${t.note} · ${t.bpm} BPM`)).join('') +
       (clip.song ? row('song', clip.song.name, `Your song · ${Math.round(clip.song.bpm)} BPM`) : '') + row('none', 'No music', '');
     $('tunes').scrollTop = top;
-    $('songFrom').hidden = clip.music !== 'song';
-    if (clip.song) {
-      $('songRange').max = Math.max(0, Math.floor(clip.song.seconds - 5));
-      $('songRange').value = clip.song.from;
-      $('songAt').textContent = mmss(clip.song.from);
+    const s = songOf(clip.music);
+    $('songFrom').hidden = !s;
+    if (s) {
+      $('songRange').max = Math.max(0, Math.floor(s.seconds - 5));
+      $('songRange').value = s.from;
+      $('songAt').textContent = mmss(s.from);
     }
   }
 
@@ -1811,13 +1835,10 @@
     stopMusic();
     clipNote(`Finding the beat in ${file.name}…`);
     try {
-      const raw = await file.arrayBuffer();
-      const a = await new OfflineAudioContext(2, 1, CosmicMusic.RATE).decodeAudioData(raw);
-      const keep = Math.min(a.length, 600 * CosmicMusic.RATE); // ten minutes is plenty
-      if (keep < 5 * CosmicMusic.RATE) throw new Error('too short');
-      const L = a.getChannelData(0).slice(0, keep), R = a.getChannelData(a.numberOfChannels > 1 ? 1 : 0).slice(0, keep);
-      const info = await musicWork('study', [L, R]);
-      clip.song = Object.assign({ name: file.name.replace(/\.[^.]+$/, ''), L, R, seconds: keep / CosmicMusic.RATE, from: Math.floor(info.peak) }, info);
+      const pcm = await decodeSong(await file.arrayBuffer());
+      if (pcm.seconds < 5) throw new Error('too short');
+      const info = await musicWork('study', [pcm.L, pcm.R]);
+      clip.song = Object.assign({ name: file.name.replace(/\.[^.]+$/, ''), from: Math.floor(info.peak) }, pcm, info);
       clip.music = 'song';
       renderClip();
       $('tunes').scrollTop = $('tunes').scrollHeight;
@@ -1834,7 +1855,7 @@
       b.classList.toggle('active', b.dataset.v === String(clip[seg.dataset.clip]))));
     renderMusic();
     $('clipMarks').checked = clip.marks;
-    $('clipSound').checked = clip.sound;
+    $('clipSound').checked = clip.effects;
     const busy = !!clip.job, done = !!clip.done;
     $('clipFields').hidden = busy || done;
     $('clipBar').hidden = $('clipCancel').hidden = !busy;
@@ -1918,9 +1939,10 @@
       const from = clip.marks ? 0.4 : 0;
       const game = clipGame(res, analysis), sc = await CosmicClip.scene(game, clipLook());
       let pcm = null;
-      if (clip.music !== 'none' || clip.sound) {
-        clipNote(clip.music === 'none' ? 'Making the sound…' : 'Making the music…');
-        pcm = await musicWork('soundtrack', [Object.assign({ pieces: clip.sound }, sc.sound, clip.music === 'none' ? {} : musicPick(clip.music))], job.signal);
+      if (clip.music !== 'none' || clip.effects) {
+        clipNote('Making the sound…');
+        const pick = await musicPick(clip.music);
+        pcm = await musicWork('soundtrack', [Object.assign({ pieces: clip.effects }, sc.sound, pick)], job.signal);
       }
       clipNote('Making the video…');
       const out = await CosmicClip.make(sc, { canvas: $('clipCanvas'), pcm, signal: job.signal, onProgress: v => {
@@ -1958,7 +1980,7 @@
     document.body.appendChild(a); a.click(); a.remove();
   }
 
-  const saveClipPrefs = () => store.set('clip', { style: clip.style, music: clip.music === 'song' ? store.get('clip', {}).music || 'midnight' : clip.music, speed: clip.speed, shape: clip.shape, marks: clip.marks, sound: clip.sound });
+  const saveClipPrefs = () => store.set('clip', { style: clip.style, music: clip.music === 'song' ? store.get('clip', {}).music || 'raya' : clip.music, speed: clip.speed, shape: clip.shape, marks: clip.marks, effects: clip.effects });
   document.querySelectorAll('[data-clip]').forEach(seg => seg.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -1978,10 +2000,10 @@
   });
   $('songBtn').onclick = () => $('songFile').click();
   $('songFile').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) loadSong(f); });
-  $('songRange').addEventListener('input', e => { clip.song.from = +e.target.value; $('songAt').textContent = mmss(clip.song.from); });
-  $('songRange').addEventListener('change', () => { if (clip.playing) { stopMusic(); playMusic('song'); } });
+  $('songRange').addEventListener('input', e => { const s = songOf(clip.music); s.from = +e.target.value; $('songAt').textContent = mmss(s.from); });
+  $('songRange').addEventListener('change', () => { if (clip.playing) { stopMusic(); playMusic(clip.music); } });
   $('clipMarks').addEventListener('change', e => { clip.marks = e.target.checked; saveClipPrefs(); renderClip(); });
-  $('clipSound').addEventListener('change', e => { clip.sound = e.target.checked; saveClipPrefs(); });
+  $('clipSound').addEventListener('change', e => { clip.effects = e.target.checked; saveClipPrefs(); });
   $('clipPgn').addEventListener('input', () => { readClipPgn(); renderClip(); });
   $('clipBtn').onclick = () => openClip();
   $('pgnClipBtn').onclick = () => openClip($('pgnInput').value.trim());
