@@ -128,15 +128,13 @@ function CosmicMusicModule() {
 
   // ---------------- The clip's sound ----------------
   // pieces: whether pieces and big moments make a sound of their own. music: [L, R] or null. lands/kinds: when each piece lands and what it does. hits: big moments [{ t, big }].
-  // hush: [from, to], a moment of silence before the last move. Returns [L, R].
-  function mix({ seconds, music, lands, kinds, pieces, hits = [], hush }) {
+  // Returns [L, R].
+  function mix({ seconds, music, lands, kinds, pieces, hits = [] }) {
     const len = Math.ceil(seconds * RATE), L = new Float32Array(len), R = new Float32Array(len);
     if (music) {
-      const fadeAt = (seconds - 1.6) * RATE, ramp = 0.03 * RATE;
-      const [h0, h1] = hush ? hush.map(t => t * RATE) : [Infinity, Infinity];
+      const fadeAt = (seconds - 1.6) * RATE;
       for (let i = 0; i < len; i++) {
-        let g = i > fadeAt ? Math.max(0, 1 - (i - fadeAt) / (1.55 * RATE)) : 1;
-        if (i > h0 && i < h1) g *= Math.max(0, 1 - (i - h0) / ramp);
+        const g = i > fadeAt ? Math.max(0, 1 - (i - fadeAt) / (1.55 * RATE)) : 1;
         L[i] = (music[0][i] || 0) * g; R[i] = (music[1][i] || 0) * g;
       }
     }

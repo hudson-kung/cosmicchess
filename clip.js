@@ -445,11 +445,10 @@ const CosmicClip = (() => {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
     }
 
-    // The moments the music should hit hardest, and the hush before the last move.
+    // The moments the sound should hit hardest.
     const hits = edit ? game.plies.flatMap((p, i) => (power[i] >= 0.9 ? [{ t: time.lands[i], big: i === game.plies.length - 1 }] : [])) : [];
-    const n = game.plies.length, sound = {
+    const sound = {
       seconds: time.total, drop: time.drop, lands: time.lands, kinds: game.plies.map(p => p.kind), hits,
-      hush: edit && n > 1 ? [time.lands[n - 1] - Math.min(1, time.slides[n - 1] * 0.9), time.lands[n - 1] - 0.01] : null,
     };
     return { W, H, fps: edit ? 60 : 30, time, sound, at, draw, plies: game.plies };
   }
