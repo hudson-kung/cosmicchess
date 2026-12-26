@@ -1096,6 +1096,15 @@ function CosmicChessModule() {
     return it.best ? { best: it.best, score: it.score, depth: it.depth } : quickPick(pos, pos.legalMoves(), exclude || 0);
   }
 
+  // The analysis of a position where the game is already over, or null if there is something to search.
+  function settled(pos, legal) {
+    if (!legal.length) return { score: pos.inCheck() || !pos.hasPieces(pos.side) ? -MATE : 0, best: null, second: null, legalCount: 0 };
+    if (pos.insufficientMaterial() || pos.halfmove >= 100 || pos.isRepetition(2)) {
+      return { score: 0, best: null, second: null, legalCount: legal.length, drawn: true };
+    }
+    return null;
+  }
+
   /**
    * Analyse a position for move classification.
    * Returns { score, best, second, alt, legalCount }: score of the best move and of the second-best move
@@ -1103,11 +1112,8 @@ function CosmicChessModule() {
    */
   function analyze(pos, opts) {
     opts = opts || {};
-    const legal = pos.legalMoves();
-    if (!legal.length) return { score: pos.inCheck() || !pos.hasPieces(pos.side) ? -MATE : 0, best: null, second: null, legalCount: 0 };
-    if (pos.insufficientMaterial() || pos.halfmove >= 100 || pos.isRepetition(2)) {
-      return { score: 0, best: null, second: null, legalCount: legal.length, drawn: true };
-    }
+    const legal = pos.legalMoves(), over = settled(pos, legal);
+    if (over) return over;
     const depth = opts.depth || 14;
     const a = searchScore(pos, opts.timeMs || 400, depth, 0);
     let second = null, alt = null;
@@ -1401,7 +1407,7 @@ function CosmicChessModule() {
   }
 
   return {
-    MATE_BOUND, VAL, VICTIM, analyze, compare, sacrifice, isBookMove, see,
+    MATE_BOUND, VAL, VICTIM, analyze, settled, compare, sacrifice, isBookMove, see,
     WHITE, BLACK, PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING, F_CAP, F_EP, F_CASTLE,
     START_FEN, Position, think, perft, evaluate, clearTT, toUci, sqName, sqFromName,
     moveFrom, moveTo, movePromo, moveFlags, colorOf, typeOf,

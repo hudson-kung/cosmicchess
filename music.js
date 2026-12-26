@@ -6,14 +6,16 @@ function CosmicMusicModule() {
   // Songs that come with the app, stored in songs/<id>.js. `first` is the time of the first beat, and `from` is the beat
   // the first move of a clip lands on, a drop. `seconds` leaves out the fade or silence at the end.
   // `loop` is how many beats to go back when a clip outlasts the song, for songs with a long quiet intro.
+  // `copyrighted` puts that label next to the song's name.
   const TRACKS = [
     { id: 'raya', name: 'Montagem Raya', note: 'Brazilian phonk', bpm: 110, first: 0, from: 9.27, seconds: 96.55, rms: 0.5 },
     { id: 'rugada', name: 'Montagem Rugada', note: 'Brazilian phonk', bpm: 130, first: 0.17, from: 8.01, seconds: 89.25, rms: 0.333 },
     { id: 'lenta', name: 'Montagem Camera Lenta', note: 'Brazilian phonk', bpm: 130, first: 0.12, from: 81.8, seconds: 162.58, loop: 288, rms: 0.29 },
-    { id: 'delirio', name: 'Montagem Delirio', note: 'Super slowed', bpm: 91, first: 0.26, from: 22, seconds: 116.97, loop: 144, rms: 0.49 },
+    { id: 'delirio', name: 'Montagem Delirio', note: 'Super slowed', copyrighted: true, bpm: 91, first: 0.26, from: 22, seconds: 116.97, loop: 144, rms: 0.49 },
     { id: 'lua', name: 'Lua Na Praca', note: 'Brazilian phonk', bpm: 132, first: 0.012, from: 15, seconds: 80.467, loop: 144, rms: 0.114 },
     { id: 'smezir', name: 'Smezir 2', note: 'Super slowed', bpm: 91.954, first: 0.145, from: 21, seconds: 261.2, loop: 352, rms: 0.452 },
-    { id: 'xonada', name: 'Montagem Xonada', note: 'Brazilian phonk', bpm: 130, first: 0.451, from: 16, seconds: 60.44, loop: 96, rms: 0.474 },
+    { id: 'xonada', name: 'Montagem Xonada', note: 'Brazilian phonk', copyrighted: true, bpm: 130, first: 0.451, from: 16, seconds: 60.44, loop: 96, rms: 0.474 },
+    { id: 'mandala', name: 'Funk Mandala', note: 'Slowed', copyrighted: true, bpm: 102.453, first: 0.005, from: 9.7, seconds: 103.66, loop: 96, rms: 0.529 },
   ];
 
   const noise = seed => () => { seed = (seed * 16807) % 2147483647; return seed / 1073741823.5 - 1; };
@@ -37,17 +39,31 @@ function CosmicMusicModule() {
   }
 
   // ---------------- Sound effects ----------------
-  // The crash and deep boom under a big moment.
-  function kit() {
-    const n = noise(4242);
-    let ph = 0;
-    const crash = level(filter(make(1.7, t => n() * Math.exp(-t / 0.5)), 'high', 4200), 0.34);
-    ph = 0;
-    const boom = level(make(1.5, t => {
-      ph += (TAU * (30 + 75 * Math.exp(-t / 0.09))) / RATE;
-      return Math.tanh(Math.sin(ph) * 2.6) * Math.exp(-t / 0.42) * Math.min(1, (1.5 - t) / 0.05);
-    }), 0.95);
-    return { crash, boom };
+  // A wooden piece set down on a wooden board: a tiny scrape, then the wood rings for a few hundredths of a second.
+  // pitch: 1 is a normal piece, higher is lighter. hard: how bright the knock is.
+  function knock(pitch, hard, seed) {
+    const n = noise(seed), rings = [[245, 0.32, 0.026], [560, 0.9, 0.02], [1240, 0.95 * hard, 0.013], [2050, 0.5 * hard, 0.007], [3500, 0.28 * hard, 0.004]];
+    const tap = filter(make(0.16, t => n() * Math.exp(-t / 0.0022)), 'band', 2400 * pitch, 0.8);
+    return level(make(0.16, (t, i) => {
+      let v = tap[i] * 1.6 * hard;
+      for (const [f, a, fall] of rings) v += a * Math.sin(TAU * f * pitch * t) * Math.exp(-t / fall);
+      return v * Math.min(1, t / 0.0006);
+    }), 1);
+  }
+  // What each kind of move sounds like, as knocks: [seconds in, loudness, pitch, hardness].
+  const MOVES = {
+    move: [[0, 0.8, 1, 1.1]],
+    cap: [[0, 0.95, 1.28, 1.5], [0.042, 0.7, 0.92, 1]], // piece on piece, then on the board
+    castle: [[0, 0.75, 1, 1.1], [0.11, 0.8, 0.94, 1.1]], // king, then rook
+    check: [[0, 0.9, 1.12, 1.2], [0.07, 0.6, 1.5, 1.3]],
+    end: [[0, 0.95, 1, 1.1], [0.13, 0.75, 0.84, 0.9], [0.26, 0.6, 0.72, 0.8]],
+  };
+  const made = {};
+  function moveSound(kind) {
+    if (made[kind]) return made[kind];
+    const hits = MOVES[kind] || MOVES.move, out = new Float32Array(Math.round((hits[hits.length - 1][0] + 0.16) * RATE));
+    hits.forEach(([at, loud, pitch, hard], i) => add(out, knock(pitch, hard, 77 + i * 13), at, loud));
+    return (made[kind] = out);
   }
   function add(dst, src, at, gain) {
     let i = Math.round(at * RATE), j = 0;
@@ -129,9 +145,10 @@ function CosmicMusicModule() {
   }
 
   // ---------------- The clip's sound ----------------
-  // pieces: whether pieces and big moments make a sound of their own. music: [L, R] or null. lands/kinds: when each piece lands and what it does. hits: big moments [{ t, big }].
+  // pieces: whether pieces make a sound as they land. music: [L, R] or null. lands/kinds: when each piece lands and what it does.
+  // tock: one sound for every move, or null for the knocks above.
   // Returns [L, R].
-  function mix({ seconds, music, lands, kinds, pieces, hits = [] }) {
+  function mix({ seconds, music, lands, kinds, pieces, tock }) {
     const len = Math.ceil(seconds * RATE), L = new Float32Array(len), R = new Float32Array(len);
     if (music) {
       const fadeAt = (seconds - 1.6) * RATE;
@@ -141,19 +158,7 @@ function CosmicMusicModule() {
       }
     }
     const fx = new Float32Array(len);
-    if (pieces) {
-      const tone = kind => {
-        const f = { move: 340, cap: 210, check: 560, end: 260 }[kind], sec = kind === 'end' ? 0.5 : 0.13;
-        return make(sec, t => (t < 0.006 ? 0.0001 * Math.pow(5000, t / 0.006) : 0.5 * Math.pow(0.0002, (t - 0.006) / (sec - 0.006))) *
-          (2 / Math.PI) * Math.asin(Math.sin(TAU * f * t)));
-      };
-      const tones = Object.fromEntries(['move', 'cap', 'check', 'end'].map(k => [k, tone(k)]));
-      lands.forEach((t, i) => add(fx, tones[kinds[i]], t - 0.02, music ? 0.75 : 1));
-    }
-    if (pieces && hits.length) {
-      const K = kit();
-      for (const h of hits) { add(fx, K.boom, h.t, h.big ? 0.85 : 0.5); add(fx, K.crash, h.t, h.big ? 0.8 : 0.4); }
-    }
+    if (pieces) lands.forEach((t, i) => add(fx, tock || moveSound(kinds[i]), t, music ? 0.8 : 0.7));
     for (let i = 0; i < len; i++) {
       for (const ch of [L, R]) { // leave quiet parts alone, round off anything too loud
         const x = ch[i] + fx[i], a = Math.abs(x);
@@ -169,6 +174,6 @@ function CosmicMusicModule() {
     return mix(Object.assign({}, job, { music }));
   }
 
-  return { RATE, TRACKS, study, cutSong, mix, soundtrack };
+  return { RATE, TRACKS, study, cutSong, moveSound, mix, soundtrack };
 }
 const CosmicMusic = CosmicMusicModule();

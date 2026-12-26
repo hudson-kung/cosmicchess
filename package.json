@@ -1,6 +1,6 @@
 {
   "name": "cosmic-chess",
-  "version": "1.32.0",
+  "version": "1.46.0",
   "description": "Play chess against five computer bots, from beginner to expert.",
   "author": "Cosmic Chess",
   "license": "UNLICENSED",
@@ -18,6 +18,8 @@
     },
     "files": [
       "main.js",
+      "preload.js",
+      "stockfish.js",
       "index.html",
       "styles.css",
       "engine.js",
@@ -27,6 +29,12 @@
       "app.js",
       "avatars/**",
       "build/icon.png"
+    ],
+    "extraResources": [
+      {
+        "from": "stockfish",
+        "to": "stockfish"
+      }
     ],
     "win": {
       "icon": "build/icon.ico"

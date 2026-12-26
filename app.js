@@ -7,7 +7,9 @@
 
   // Ratings are on the same scale as the Custom bot: each fixed bot uses the same settings
   // as Custom at that rating. Quasar and Cosmo think longer than Custom's top setting;
-  // Cosmo's 4000 is a chosen label, not a measured rating.
+  // Cosmo's 3600 is a chosen label, not a measured rating.
+  // Stockfish is a separate program that only the desktop app can run, so elsewhere it isn't in the list.
+  const STOCKFISH = (window.cosmicNative && window.cosmicNative.stockfish) || null;
   const BOTS = [
     // Anti-bot: always plays the move its search rates worst for itself.
     { name: 'Aura Loss Alfred', initials: 'AL', color: '#5b5f7a', level: 0, elo: 1,
@@ -25,23 +27,26 @@
       opts: { timeMs: 2500, useBook: true } },
     // Super bot: no random moves, no opening book, no deliberate errors. It always plays the move
     // its own search rates best, with far more thinking time than the others.
-    { name: 'Cosmo', initials: 'Cm', color: '#c98a00', img: 'avatars/cosmo.webp', level: 5, elo: 4000, super: true,
+    { name: 'Cosmo', initials: 'Cm', color: '#c98a00', img: 'avatars/cosmo.webp', level: 5, elo: 3600, super: true,
       desc: 'Always plays its best move. Thinks up to 7 seconds.',
       opts: { timeMs: 7000 } },
+    ...(STOCKFISH ? [{ name: 'Stockfish', initials: 'SF', color: '#2f7d4f', level: 5, elo: 3650,
+      desc: 'The strongest chess engine in the world.', opts: { stockfish: true, timeMs: 2000 } }] : []),
   ];
   // Custom bot: the player picks a rating and it is turned into engine settings.
   // Up to 1700 the bot searches shallowly with random error and some random moves;
   // above that it plays its real best move with more and more thinking time.
   const CUSTOM = { name: 'Custom', initials: 'Cu', color: '#22a39a', level: 3, custom: true,
-    desc: 'Pick its rating, from 100 to 2400.', opts: {} };
+    desc: 'Pick its rating, from 100 to 3500.', opts: {} };
   BOTS.push(CUSTOM);
-  const ELO_MIN = 100, ELO_MAX = 2400;
+  const ELO_MIN = 100, ELO_MAX = 3500;
   const ELO_WEAK = [ // [rating, randomChance, depth, noise]
     [100, 0.65, 1, 450], [400, 0.35, 1, 260], [700, 0.15, 2, 160],
     [1000, 0.05, 2, 100], [1300, 0.02, 3, 55], [1700, 0, 3, 18],
   ];
   const ELO_STRONG = [ // [rating, maxDepth, timeMs]
     [1700, 4, 350], [1900, 5, 600], [2100, 7, 1000], [2250, 9, 1800], [2400, 64, 3000],
+    [3600, 64, 7000], // Cosmo, just past the top of the slider
   ];
   function eloSettings(elo) {
     const lerp = (table, col) => {
@@ -64,7 +69,7 @@
   const eloTier = e => e < 600 ? 'Beginner' : e < 1000 ? 'Casual' : e < 1400 ? 'Intermediate'
     : e < 1800 ? 'Club player' : e < 2100 ? 'Advanced' : 'Expert';
   function setCustomElo(elo) {
-    elo = Math.max(ELO_MIN, Math.min(ELO_MAX, Math.round(elo / 50) * 50));
+    elo = Math.max(ELO_MIN, Math.min(ELO_MAX, Math.round(elo) || ELO_MIN));
     CUSTOM.elo = elo;
     CUSTOM.name = `Custom ${elo}`;
     CUSTOM.level = Math.max(1, Math.min(5, Math.round((elo - ELO_MIN) / 500) + 1));
@@ -77,7 +82,11 @@
   const FOOT = '<path d="M28 75h44c6 2 9 6 9 11v2a3.5 3.5 0 0 1-3.5 3.5h-55A3.5 3.5 0 0 1 19 88v-2c0-5 3-9 9-11z"/>';
   const FOOT_SHADE = '<path class="pc-shade" d="M19.6 84h60.8c.4 1 .6 1.6.6 2.4V88a3.5 3.5 0 0 1-3.5 3.5h-55A3.5 3.5 0 0 1 19 88v-1.6c0-.8.2-1.4.6-2.4z"/>';
   const rim = (x, y, w, h) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}"/>`;
-  const PIECE_SHAPES = [
+  // The queen's crown, with four round tips, and the plain dome it stands on. Both sets use them.
+  const CROWN = 'M16.9 41.4L29.6 74H70.4L83.1 41.4L83 35.5L80.5 34.5L76.3 38.4L65.8 49.5L65 24.5L63.5 18H60L57 24.5L50 44L43 24.5L40 18H36.5L35 24.5L34.2 49.5L23.7 38.4L19.5 34.5L17 35.5z';
+  const TIPS = [[17.8, 33.7], [38.2, 17.2], [61.8, 17.2], [82.2, 33.7]];
+  const DOME = 'M20.2 91V85C20.2 77 23 73.7 30 73C43 71.7 57 71.7 70 73C77 73.7 79.8 77 79.8 85V91z';
+  const MODERN_SHAPES = [
     null,
     // pawn
     { solid: '<path d="M42 50C42 62 37 69 28 77H72C63 69 58 62 58 50z"/>' + FOOT + rim(33, 46, 34, 8.5) + '<circle cx="50" cy="33" r="15.5"/>',
@@ -95,21 +104,72 @@
         '<path d="M26.5 14h9a2.5 2.5 0 0 1 2.5 2.5V23h6.5v-6.5A2.5 2.5 0 0 1 47 14h6a2.5 2.5 0 0 1 2.5 2.5V23H62v-6.5a2.5 2.5 0 0 1 2.5-2.5h9a2.5 2.5 0 0 1 2.5 2.5V35a6 6 0 0 1-6 6H30a6 6 0 0 1-6-6V16.5a2.5 2.5 0 0 1 2.5-2.5z"/>',
       over: '<path class="pc-shade" d="M32.5 41h35l.6 6H31.9z"/>' + FOOT_SHADE },
     // queen
-    { solid: '<path d="M28 60H72C69 68 69 72 73 77H27C31 72 31 68 28 60z"/>' + FOOT +
-        '<path d="M15 31L30 43L32 22L43 39L50 17L57 39L68 22L70 43L85 31L74 60a5 5 0 0 1-5 4H31a5 5 0 0 1-5-4z"/>' +
-        '<circle cx="14.5" cy="29" r="5.8"/><circle cx="31.5" cy="19" r="5.8"/><circle cx="50" cy="14" r="6.2"/><circle cx="68.5" cy="19" r="5.8"/><circle cx="85.5" cy="29" r="5.8"/>',
-      over: '<path class="pc-shade" d="M29.3 64h41.4c-.6 1.8-1 3.4-1 5H30.3c0-1.6-.4-3.2-1-5z"/>' + FOOT_SHADE },
+    { solid: `<path d="${CROWN}"/>` + TIPS.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="8.3"/>`).join('') + `<path d="${DOME}"/>`,
+      over: TIPS.map(([x, y]) => `<path class="pc-shade" d="M${x + 2.5} ${y - 7.9}A8.3 8.3 0 0 1 ${x + 2.5} ${y + 7.9}C${x - 0.5} ${y + 4} ${x + 5.5} ${y - 2} ${x + 2.5} ${y - 7.9}z"/>`).join('') +
+        '<path class="pc-shade" d="M83.1 41.4L70.4 74H50C64 69 72 56 77.5 39zM43 24.5L50 44L40.5 25.5zM65 24.5L65.8 49.5L61.5 25.5zM23.7 38.4L34.2 49.5L20.5 41z"/>' +
+        '<path class="pc-shade" d="M20.2 84.5H79.8V91H20.2z"/><path class="pc-rim" d="M24 75.5C27 73.5 28 73.2 30 73C43 71.7 57 71.7 70 73C72 73.2 73 73.5 76 75.5"/>' },
     // king
     { solid: '<path d="M28 60H72C69 68 69 72 73 77H27C31 72 31 68 28 60z"/>' + FOOT +
         '<path d="M46 5.5h8a1.5 1.5 0 0 1 1.5 1.5v4.5H60a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5h-4.5V32h-11V20.5H40a1.5 1.5 0 0 1-1.5-1.5v-6a1.5 1.5 0 0 1 1.5-1.5h4.5V7A1.5 1.5 0 0 1 46 5.5z"/>' +
         '<path d="M50 34C55 25 69 22 78 30C88 40 81 52 73.5 61a6 6 0 0 1-4.5 3H31a6 6 0 0 1-4.5-3C19 52 12 40 22 30C31 22 45 25 50 34z"/>',
       over: '<path class="pc-shade" d="M29.3 64h41.4c-.6 1.8-1 3.4-1 5H30.3c0-1.6-.4-3.2-1-5z"/>' + FOOT_SHADE + '<path class="pc-slit" d="M50 38V52"/>' },
   ];
-  const PIECE_ART = PIECE_SHAPES.map(p => p && `<g class="pc-edge">${p.solid}</g><g class="pc-fill">${p.solid}</g>${p.over}`);
-  // Colours: [lit side, middle, shaded side], edge, shadow, cuts and eyes.
-  const PIECE_COLORS = {
-    w: [['#ffffff', '#f8f8f7', '#dedcd9'], '#6f6c69', '#c9c6c2', '#6a6764'],
-    b: [['#6b6764', '#595552', '#454240'], '#262422', '#3a3735', '#d3d0cc'],
+  // The classic set: flat black and white, as printed in chess books. `w` and `b` are the details only one colour has.
+  const CROWN_BAND = '<path class="pc-fill" d="M22.5 67C38 60.5 62 60.5 77.5 67V85C62 92.5 38 92.5 22.5 85z"/>' +
+    '<path class="pc-line" d="M23.5 75C38 68.5 62 68.5 76.5 75M23.5 83.5C38 77 62 77 76.5 83.5"/>';
+  const CLASSIC_SHAPES = [
+    null,
+    // pawn
+    { solid: '<path class="pc-fill" d="M50 13.5C44 13.5 40 18 40 23.5C40 26 41 28.5 42.5 30.5C37 33 33.5 38 33.5 43.5C33.5 48.5 36 52.5 40 55.5C28 60 21 72 21 88H79C79 72 72 60 60 55.5C64 52.5 66.5 48.5 66.5 43.5C66.5 38 63 33 57.5 30.5C59 28.5 60 26 60 23.5C60 18 56 13.5 50 13.5z"/>' },
+    // knight
+    { solid: '<path class="pc-fill" d="M30 13C32 15 34 18 35 21.5H42C43 18 46 15 48.5 13C49.5 15.5 50.5 18 50.5 21.5C75 22 87.5 45 87.5 88H33C33 76 43 72 49 64C52 59 52.5 53 52 47C46 55 38 58 33 63C30 66 29 70 25.5 71L23.5 68C20 70 15 68 13 64C11 58 14 53 17 48C22 40 24 32 28.5 27C29.5 22 28 17 30 13z"/>' +
+        '<ellipse class="pc-cut" cx="32.5" cy="34" rx="2.6" ry="4.4" transform="rotate(25 32.5 34)"/><circle class="pc-cut" cx="20.5" cy="57.5" r="2.5"/>',
+      w: '<path class="pc-line" d="M52 47C53.5 44.5 54.5 42 55 38.5"/><circle class="pc-cut" cx="25" cy="64" r="1.7"/>',
+      b: '<path class="pc-line" style="stroke-width:4.5" d="M57 27.5C72 32 81.5 52 82 85"/>' },
+    // bishop
+    { solid: '<path class="pc-fill" d="M50 77C46 82 40 80 28 80.5C18 81 10 84 10 87.5C10 92 18 90 28 89C38 88 44 90 50 85.5C56 90 62 88 72 89C82 90 90 92 90 87.5C90 84 82 81 72 80.5C60 80 54 82 50 77z"/>' +
+        '<path class="pc-fill" d="M37.5 58H62.5C64 62 69 65 69 70C69 74 60 77 50 77C40 77 31 74 31 70C31 65 36 62 37.5 58z"/><circle class="pc-fill" cx="50" cy="15" r="6.5"/>' +
+        '<path class="pc-fill" d="M50 22C42 27 28 33 28 46C28 52 32 56 37.5 58H62.5C68 56 72 52 72 46C72 33 58 27 50 22z"/>' +
+        '<path class="pc-line" d="M43 40H57M50 32.5V47.5M33 68H67"/>',
+      b: '<path class="pc-line" d="M38 58.5H62"/>' },
+    // rook
+    { solid: '<path class="pc-fill" d="M20.5 27V13.5H32V19H43V13.5H57V19H68V13.5H79.5V27L71.5 34V64L77 69.5V79H23V69.5L28.5 64V34z"/><path class="pc-fill" d="M16 79H84V89H16z"/>',
+      w: '<path class="pc-line" d="M20.5 27H79.5M28.5 34H71.5M28.5 64H71.5M23 69.5H77"/>',
+      b: '<path class="pc-line" d="M23 27H77M30.5 34H69.5M30.5 64H69.5M25.5 70H74.5M21 79H79"/>' },
+    // queen
+    { solid: `${TIPS.map(([x, y]) => `<circle class="pc-fill" cx="${x}" cy="${y}" r="7.6"/>`).join('')}<path class="pc-fill" d="${CROWN}"/>` +
+        TIPS.map(([x, y]) => `<circle class="pc-in" cx="${x}" cy="${y}" r="5.9"/>`).join('') + `<path class="pc-fill" d="${DOME}"/>`,
+      b: '<path class="pc-line" d="M25 78.5C27 76.5 29 76 32 75.8C44 74.8 56 74.8 68 75.8C71 76 73 76.5 75 78.5"/>' },
+    // king
+    { solid: '<path class="pc-edge" d="M50 6V24M42 12.5H58"/><path class="pc-fill" d="M50 53C50 53 59 40 59 31.5C59 25.5 55 22 50 22C45 22 41 25.5 41 31.5C41 40 50 53 50 53z"/>' +
+        '<path class="pc-fill" d="M50 64V52C46 41 36 31.5 25 32C13 32.5 6 41 7 50C8 59 17 62 22.5 67zM50 64V52C54 41 64 31.5 75 32C87 32.5 94 41 93 50C92 59 83 62 77.5 67z"/>' + CROWN_BAND,
+      b: '<path class="pc-line" d="M50 60V52C46 43 36.5 35.5 25.5 36C16 36.5 10.5 43 11.3 49.5C12 55.5 18.5 58.5 24 63M50 60V52C54 43 63.5 35.5 74.5 36C84 36.5 89.5 43 88.7 49.5C88 55.5 81.5 58.5 76 63M23.5 67C38 61 62 61 76.5 67"/>' },
+  ];
+  // The piece sets. art: what is inside the svg. style: its colours, for the selector `at` and the gradient `id`.
+  // chips: [fill colours, edge] for the bits that fly off a captured piece in clips.
+  const PIECE_SETS = {
+    classic: {
+      name: 'Classic',
+      art: (type, c) => CLASSIC_SHAPES[type].solid + (CLASSIC_SHAPES[type][c] || ''),
+      style: (at, id, c) => {
+        const [fill, line] = c === 'w' ? ['#fff', '#000'] : ['#000', '#fff'];
+        return `${at} .pc-fill{fill:${fill};stroke:#000;stroke-width:3.4;stroke-linejoin:round}${at} .pc-edge{fill:none;stroke:#000;stroke-width:3.4;stroke-linecap:round}` +
+          `${at} .pc-line{fill:none;stroke:${line};stroke-width:3;stroke-linecap:round;stroke-linejoin:round}${at} .pc-cut{fill:${line}}${at} .pc-in{fill:${fill}}`;
+      },
+      stops: { w: [], b: [] },
+      chips: { w: [['#ffffff', '#ececec'], '#000000'], b: [['#000000', '#2c2c2c'], '#ffffff'] },
+    },
+    modern: {
+      name: 'Chess.com',
+      art: type => `<g class="pc-edge">${MODERN_SHAPES[type].solid}</g><g class="pc-fill">${MODERN_SHAPES[type].solid}</g>${MODERN_SHAPES[type].over}`,
+      style: (at, id, c) => {
+        const [edge, shade, cut] = c === 'w' ? ['#6f6c69', '#c9c6c2', '#6a6764'] : ['#262422', '#3a3735', '#d3d0cc'];
+        return `${at} .pc-edge{fill:${edge};stroke:${edge};stroke-width:4;stroke-linejoin:round}${at} .pc-fill{fill:url(#${id})}` +
+          `${at} .pc-shade{fill:${shade}}${at} .pc-cut{fill:${cut}}${at} .pc-slit{fill:none;stroke:${cut};stroke-width:3.6;stroke-linecap:round}${at} .pc-rim{fill:none;stroke:${edge};stroke-width:2;stroke-linecap:round}`;
+      },
+      stops: { w: ['#ffffff', '#f8f8f7', '#dedcd9'], b: ['#6b6764', '#595552', '#454240'] }, // lit side to shaded side
+      chips: { w: [['#ffffff', '#f8f8f7'], '#6f6c69'], b: [['#6b6764', '#595552'], '#262422'] },
+    },
   };
   // Board styles: square and highlight colours for the board, and the backdrop used in video clips.
   // `lit` swaps the colour a square glows in for a kind of move that would blend into the board.
@@ -135,21 +195,21 @@
     const v = { light: T.light, dark: T.dark, last: T.last, prev: T.prev, sel: T.sel, dot: T.dot, frame: T.frame };
     return Object.entries(v).map(([k, x]) => [`--${k}`, x]);
   };
-  const pieceGradient = (id, stops) => `<linearGradient id="${id}" x1="0" y1="0" x2="1" y2="0.25">` +
-    stops.map((s, i) => `<stop offset="${[0.2, 0.6, 1][i]}" stop-color="${s}"/>`).join('') + '</linearGradient>';
-  const pieceStyle = (at, id, [, edge, shade, cut]) => `${at} .pc-edge{fill:${edge};stroke:${edge};stroke-width:4;stroke-linejoin:round}` +
-    `${at} .pc-fill{fill:url(#${id})}${at} .pc-shade{fill:${shade}}${at} .pc-cut{fill:${cut}}` +
-    `${at} .pc-slit{fill:none;stroke:${cut};stroke-width:3.6;stroke-linecap:round}`;
+  const pieceGradient = (id, stops) => (stops.length ? `<linearGradient id="${id}" x1="0" y1="0" x2="1" y2="0.25">` +
+    stops.map((s, i) => `<stop offset="${[0.2, 0.6, 1][i]}" stop-color="${s}"/>`).join('') + '</linearGradient>' : '');
+  const eachPieceStyle = fn => Object.entries(PIECE_SETS).flatMap(([set, S]) => ['w', 'b'].map(c => fn(S, c, `pc-${set}-${c}`))).join('');
   document.body.insertAdjacentHTML('afterbegin', '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>' +
-    ['w', 'b'].map(c => pieceGradient('pcGrad-' + c, PIECE_COLORS[c][0])).join('') + '</defs><style>' +
-    ['w', 'b'].map(c => pieceStyle('.pc-' + c, 'pcGrad-' + c, PIECE_COLORS[c])).join('') + '</style></svg>');
-  const pieceSvg = (type, color) =>
-    `<svg class="pc pc-${color === WHITE ? 'w' : 'b'}" viewBox="0 0 100 100" aria-hidden="true">${PIECE_ART[type]}</svg>`;
+    eachPieceStyle((S, c, id) => pieceGradient(id, S.stops[c])) + '</defs><style>' +
+    eachPieceStyle((S, c, id) => S.style('.' + id, id, c)) + '</style></svg>');
+  const pieceSvg = (type, color, set = G.pieces) => {
+    const c = color === WHITE ? 'w' : 'b';
+    return `<svg class="pc pc-${c} pc-${set}-${c}" data-piece="${type} ${color}" viewBox="0 0 100 100" aria-hidden="true">${PIECE_SETS[set].art(type, c)}</svg>`;
+  };
   // The same piece as a stand-alone picture, with its colours written in, for drawing on a video frame.
   const pieceImage = (type, color) => {
-    const C = PIECE_COLORS[color === WHITE ? 'w' : 'b'];
-    return '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 100 100"><defs>' + pieceGradient('g', C[0]) +
-      `</defs><style>${pieceStyle('svg', 'g', C)}</style>${PIECE_ART[type]}</svg>`;
+    const S = PIECE_SETS[G.pieces], c = color === WHITE ? 'w' : 'b';
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 100 100"><defs>' + pieceGradient('g', S.stops[c]) +
+      `</defs><style>${S.style('svg', 'g', c)}</style>${S.art(type, c)}</svg>`;
   };
   const PIECE_NAME = ['', 'pawn', 'knight', 'bishop', 'rook', 'queen', 'king'];
   const VALUE = [0, 1, 3, 3, 5, 9, 0];
@@ -207,6 +267,7 @@
     thinking: false, pendingPromo: null,
     soundOn: store.get('sound', true),
     markersOn: store.get('markers', true),
+    pieces: Object.hasOwn(PIECE_SETS, store.get('pieces', '')) ? store.get('pieces', '') : 'classic',
     theme: Object.hasOwn(THEMES, store.get('theme', '')) ? store.get('theme', '') : 'cosmic',
     customMarks: store.get('customMarks', false),
     // Bot vs bot: mode is the setup choice; watch holds { [WHITE]: botIndex, [BLACK]: botIndex } during a match.
@@ -275,42 +336,135 @@
     eng.start();
     return eng;
   }
-  const botEngine = makeEngine(), reviewEngine = makeEngine();
+
+  // ---- Stockfish as the judge of moves ----
+  // It takes the same requests as the app's own engine and gives the same answers. Its number says which
+  // Stockfish to use: 0 for the game on the board, 1 to 4 for a clip. The app's own engine steps in for
+  // boards that Stockfish can't play ('*' stands for every board: Stockfish doesn't start).
+  const notForStockfish = new Set();
+  function makeRater(who) {
+    if (!STOCKFISH) return makeEngine();
+    let own = null, seq = 0;
+    const eng = { w: true, pending: new Map() };
+    const usable = fen => !notForStockfish.has('*') && !notForStockfish.has(fen);
+    // The analysis of one position (see C.analyze), or null if Stockfish was stopped or can't do it.
+    const judge = async (fen, moves, lines, ms, again) => {
+      const pos = new C.Position(fen);
+      for (const u of moves) pos.makeMove(pos.moveFromUci(u));
+      const legal = pos.legalMoves(), over = C.settled(pos, legal);
+      if (over) return over;
+      const r = await STOCKFISH.rate(who, { game: 'ratings', fen, moves, lines: Math.min(lines, legal.length), ms }).catch(() => ({ error: 'start' }));
+      if (r && r.error === 'start' && again) return judge(fen, moves, lines, ms, false);
+      if (r && r.error) notForStockfish.add(r.error === 'board' ? fen : '*');
+      if (!r || r.error) return null;
+      const [best, next] = r.lines;
+      if (!best || !legal.some(m => C.toUci(m) === best.uci)) return null;
+      return { score: best.score, best: best.uci, second: next ? next.score : null, alt: next ? next.uci : null, legalCount: legal.length };
+    };
+    const ask = async ({ type, startFen, moves, played, other, timeMs }) => {
+      if (type !== 'compare') return judge(startFen, moves, 2, RATE_MS, true);
+      // Each move gets a search of its own, so a trick against either of them isn't missed.
+      const a = await judge(startFen, moves.concat(played), 1, timeMs * 1.4, true);
+      const b = a && await judge(startFen, moves.concat(other), 1, timeMs * 1.4, true);
+      return b && { played: -a.score, other: -b.score };
+    };
+    eng.ask = (msg, cb) => {
+      const id = ++seq;
+      eng.pending.set(id, cb);
+      const done = (r, err) => { if (eng.pending.delete(id)) cb(r, err); };
+      const standIn = () => { if (eng.pending.has(id)) (own = own || makeEngine()).ask(msg, done); };
+      if (!usable(msg.startFen)) standIn();
+      else ask(msg).then(r => (r ? done(r) : standIn()), standIn);
+    };
+    eng.cancel = () => {
+      if (eng.pending.size) STOCKFISH.stopRating(who, false);
+      eng.pending.clear();
+      if (own) own.cancel();
+    };
+    eng.stop = () => {
+      eng.pending.clear();
+      STOCKFISH.stopRating(who, true);
+      if (own) own.stop();
+      own = null;
+    };
+    eng.usesStockfish = () => usable(G.startFen);
+    return eng;
+  }
+  const RATE_MS = 450;
+  const botEngine = makeEngine(), reviewEngine = makeRater(0);
 
   function askEngine(opts, cb) {
+    if (opts.stockfish) return askStockfish(opts, cb);
     return botEngine.ask({ startFen: G.startFen, moves: G.uci.slice(), opts }, cb);
+  }
+
+  // Stockfish only takes boards with one king and no more than 8 pawns and 16 pieces a side. On any other, Cosmo plays in its place.
+  let stockfishAsk = 0;
+  function askStockfish(opts, cb) {
+    const ask = ++stockfishAsk;
+    const standIn = () => askEngine(BOTS.find(b => b.name === 'Cosmo').opts, cb);
+    if (G.standIn) { standIn(); return; }
+    STOCKFISH.go({ game: G.histId || G.gameId, fen: G.startFen, moves: G.uci.slice(), ms: opts.timeMs })
+      .catch(() => ({ error: 'start' })).then(r => {
+        if (ask !== stockfishAsk) return; // cancelled meanwhile
+        if (r && r.uci) { cb(r); return; }
+        G.standIn = `Stockfish ${r && r.error === 'board' ? 'can\'t play this board' : 'couldn\'t start'}, so Cosmo is playing in its place.`;
+        updateStatus();
+        standIn();
+      });
   }
 
   function cancelEngine() {
     botEngine.cancel();
+    if (STOCKFISH) { stockfishAsk++; STOCKFISH.stop(); }
     G.thinking = false;
     G.botToken = (G.botToken || 0) + 1;
   }
 
   // ---------------- Move review (brilliant … blunder markers) ----------------
-  const BOOK_SVG = '<svg viewBox="0 0 16 16" width="62%" height="62%" aria-hidden="true"><path fill="currentColor" d="M1.5 3.2C3.6 2.3 5.8 2.4 7.5 4v9.6c-1.7-1.4-3.9-1.6-6-.8zM14.5 3.2c-2.1-.9-4.3-.8-6 .8v9.6c1.7-1.4 3.9-1.6 6-.8z"/></svg>';
+  // Every marker is a coloured circle with a white shape on it, in a 100x100 box. Clips draw the same ones.
+  // Shapes only use M, L, C, Q and Z with whole points, so `place` can resize and move them.
+  const place = (path, scale, dx, dy) => path.replace(/(-?[\d.]+) (-?[\d.]+)/g, (_, x, y) => `${+(x * scale + dx).toFixed(2)} ${+(y * scale + dy).toFixed(2)}`);
+  const rounded = (r, ...pts) => pts.map(([x, y], i) => { // a shape with straight sides and rounded corners
+    const near = ([a, b]) => { const k = r / Math.hypot(a - x, b - y); return `${(x + (a - x) * k).toFixed(2)} ${(y + (b - y) * k).toFixed(2)}`; };
+    return `${i ? 'L' : 'M'}${near(pts[(i || pts.length) - 1])}Q${x} ${y} ${near(pts[(i + 1) % pts.length])}`;
+  }).join('') + 'Z';
+  // An exclamation mark and a question mark, both centred on x = 0.
+  const BANG = rounded(2.2, [-7.9, 17.8], [7.9, 17.8], [6.9, 59.6], [-6.9, 59.6]) + rounded(2, [-7.3, 66.8], [7.3, 66.8], [7.3, 81.3], [-7.3, 81.3]);
+  const ASK = 'M-17.2 26.5C-13 21 -7 18 -0.5 18C10 18 17.1 24.5 17.1 34C17.1 41 14 45.5 9.5 49.5C5.5 53 3.6 55 3.6 58.5Q3.5 60.2 1.9 60.2L-7.4 60.2Q-9 60.2 -9 58.5' +
+    'C-9.1 52 -6.5 47.5 -1.5 43.3C2 40.4 3.8 38.5 3.8 35.5C3.8 32 1.3 30.6 -2 30.6C-5 30.6 -7 31.7 -9.2 33.6Q-10.4 34.6 -11.4 33.5L-17.1 28Q-18 27.2 -17.2 26.5Z' +
+    rounded(2, [-9.6, 67], [4, 67], [4, 81.3], [-9.6, 81.3]);
+  const row = (path, scale, ...at) => at.map(x => place(path, scale, x, 49.6 * (1 - scale))).join('');
+  const PAGE = 'M1.5 3.2C3.6 2.3 5.8 2.4 7.5 4L7.5 13.6C5.8 12.2 3.6 12 1.5 12.8ZM14.5 3.2C12.4 2.3 10.2 2.4 8.5 4L8.5 13.6C10.2 12.2 12.4 12 14.5 12.8Z';
+  const THUMB = rounded(1.2, [23.8, 41.8], [33, 41.8], [33, 74], [23.8, 74]) +
+    'M38 45C45 40.5 52.5 35 54.8 28C55.9 24 56 17.5 59.4 17.5C62.8 17.5 64.7 23 64.3 30C64 34 62.7 38 61.3 41.3L74.5 41.3C77.5 41.3 78.5 44.5 77 47C78.4 49.5 78 53 76.3 55' +
+    'C77.3 58 76.8 61 75 62.7C75.5 65.5 74.8 68 73 69.5C73.5 73 72 75.7 69 75.7C58 75.7 48 75 38 74Z';
+  // shade: how dark the edge under the shape is.
+  const mark = (color, path, label, phrase, shade = 0.5) => ({ color, path, shade, label, phrase, sym: '<svg viewBox="0 0 100 100" aria-hidden="true">' +
+    `<path fill="#000" fill-opacity="${shade}" transform="translate(0 2.8)" d="${path}"/><path fill="#fff" d="${path}"/></svg>` });
   const MARKS = {
-    spectacular: { sym: '!!!', label: 'Spectacular', phrase: 'SPECTACULAR!' },
-    brilliant: { sym: '!!', label: 'Brilliant', phrase: 'brilliant!' },
-    great: { sym: '!', label: 'Great move', phrase: 'a great move' },
-    best: { sym: '★', label: 'Best move', phrase: 'the best move' },
-    excellent: { sym: '✓', label: 'Excellent', phrase: 'excellent' },
-    good: { sym: '✓', label: 'Good', phrase: 'good' },
-    book: { sym: BOOK_SVG, label: 'Book move', phrase: 'a book move' },
-    forced: { sym: '→', label: 'Forced', phrase: 'the only legal move' },
-    inaccuracy: { sym: '?!', label: 'Inaccuracy', phrase: 'an inaccuracy' },
-    mistake: { sym: '?', label: 'Mistake', phrase: 'a mistake' },
-    blunder: { sym: '??', label: 'Blunder', phrase: 'a blunder' },
-    catastrophe: { sym: '???', label: 'Catastrophe', phrase: 'a CATASTROPHE' },
+    spectacular: mark('#3ccfa6', row(BANG, 0.85, 29, 50, 71), 'Spectacular', 'SPECTACULAR!', 0.3),
+    brilliant: mark('#1baaa6', row(BANG, 1, 37.5, 62.5), 'Brilliant', 'brilliant!', 0.25),
+    great: mark('#749bbf', row(BANG, 1, 50), 'Great move', 'a great move'),
+    best: mark('#81b64c', rounded(4.5, [50, 14], [60, 37], [84.5, 38.3], [65.9, 55.6], [72, 80], [50, 67], [28, 80], [34.1, 55.6], [15.5, 38.3], [40, 37]), 'Best move', 'the best move'),
+    excellent: mark('#96bc4b', THUMB, 'Excellent', 'excellent', 0.2),
+    good: mark('#77915f', rounded(1.5, [15.5, 50], [24, 41.5], [40.5, 57], [75, 23.8], [85, 33.8], [41.5, 77.5]), 'Good', 'good'),
+    book: mark('#a47b58', place(PAGE, 4.7, 12.4, 11), 'Book move', 'a book move', 0.35),
+    forced: mark('#858aa8', rounded(2, [20, 43], [50, 43], [50, 27], [80, 50], [50, 73], [50, 57], [20, 57]), 'Forced', 'the only legal move', 0.35),
+    inaccuracy: mark('#f7c631', row(ASK, 1, 38) + row(BANG, 1, 68.4), 'Inaccuracy', 'an inaccuracy'),
+    mistake: mark('#ffa459', row(ASK, 1, 51.5), 'Mistake', 'a mistake'),
+    miss: mark('#ff7769', rounded(3.5, [31.3, 19.5], [50, 38.5], [68.7, 19.5], [80.3, 31], [61, 49.8], [80.3, 68.6], [68.7, 80.2], [50, 61], [31.3, 80.2], [19.7, 68.6], [39, 49.8], [19.7, 31]), 'Miss', 'a miss'),
+    blunder: mark('#ca3431', row(ASK, 0.93, 34.3, 66.8), 'Blunder', 'a blunder', 0.25),
+    catastrophe: mark('#7a0d13', row(ASK, 0.66, 26.6, 50.3, 74), 'Catastrophe', 'a CATASTROPHE'),
   };
-  const BASE_ORDER = ['brilliant', 'great', 'best', 'excellent', 'good', 'book', 'inaccuracy', 'mistake', 'blunder'];
+  const BASE_ORDER = ['brilliant', 'great', 'best', 'excellent', 'good', 'book', 'inaccuracy', 'mistake', 'miss', 'blunder'];
   const reviewOrder = () => (G.customMarks ? ['spectacular', ...BASE_ORDER, 'catastrophe'] : BASE_ORDER);
   // Custom move markers: a move can carry an extra, stronger rating that only shows when the
   // setting is on, so switching it doesn't need the game to be analysed again.
   const markCls = mk => (G.customMarks && mk.extra ? mk.extra : mk.cls);
   const REVIEW_OPTS = { timeMs: 450, secondMs: 250 };
   const badgeHtml = (cls, extra = '') =>
-    `<span class="badge ${cls} ${extra}" title="${MARKS[cls].label}">${MARKS[cls].sym}</span>`;
+    `<span class="badge ${cls} ${extra}" style="--mark:${MARKS[cls].color}" title="${MARKS[cls].label}">${MARKS[cls].sym}</span>`;
   const winProb = cp => (cp > C.MATE_BOUND ? 1 : cp < -C.MATE_BOUND ? 0 : 1 / (1 + Math.exp(-0.00368208 * cp)));
   const startSide = () => (G.startFen.split(' ')[1] === 'b' ? BLACK : WHITE);
   const sideAt = ply => startSide() ^ (ply & 1);
@@ -434,13 +588,18 @@
     else if (loss <= 0.10) cls = 'inaccuracy';
     else if (loss <= 0.20) cls = 'mistake';
     else cls = 'blunder';
+    // Miss: the chance was there (the other side just slipped up, or there was a forced mate) and it went by,
+    // but it only cost the chance: you aren't worse off than before.
+    const before = line.analysis[j - 1], had = winProb(bestS), mateMissed = bestS > C.MATE_BOUND && played <= C.MATE_BOUND;
+    const gift = before && !before.failed && before.score != null && had - (1 - winProb(before.score)) >= 0.1;
+    if ((cls === 'mistake' || cls === 'blunder') && winProb(played) >= 0.4 && (gift || mateMissed)) cls = 'miss';
     // Spectacular: a brilliant sacrifice of a rook or more, the only move that works, or one that
     // starts a forced mate. Catastrophe: a blunder that throws the game away: winning (or level)
     // to lost, walking into a forced mate, or missing a forced mate of your own.
     let extra = null;
     if (cls === 'brilliant' && (sac >= 400 || onlyMove || played > C.MATE_BOUND)) extra = 'spectacular';
-    else if (cls === 'blunder' && (loss >= 0.4 || (played < -C.MATE_BOUND && bestS > -C.MATE_BOUND) ||
-      (bestS > C.MATE_BOUND && winProb(played) < 0.8))) extra = 'catastrophe';
+    else if (cls === 'blunder' && (loss >= 0.4 || (played < -C.MATE_BOUND && bestS > -C.MATE_BOUND))) extra = 'catastrophe';
+    else if (loss > 0.2 && mateMissed && winProb(played) < 0.8) extra = 'catastrophe';
     let bestSan = null;
     if (bestUci && !isBest) {
       const p = linePosition(line, j), bm = p.moveFromUci(bestUci);
@@ -457,7 +616,7 @@
       return `<div class="coach-row"><span class="badge pending">…</span><span>${who}: <b>${G.san[j]}</b>${pending}</span></div>`;
     }
     const cls = markCls(mk);
-    const better = mk.bestSan && ['good', 'inaccuracy', 'mistake', 'blunder', 'catastrophe'].includes(cls)
+    const better = mk.bestSan && ['good', 'inaccuracy', 'mistake', 'miss', 'blunder', 'catastrophe'].includes(cls)
       ? ` Best was <b>${mk.bestSan}</b>.` : '';
     return `<div class="coach-row">${badgeHtml(cls)}<span>${who}: <b>${G.san[j]}</b> is ${MARKS[cls].phrase}${MARKS[cls].phrase.endsWith('!') ? '' : '.'}${better}</span></div>`;
   }
@@ -559,19 +718,18 @@
   }
 
   // ---------------- Sound ----------------
-  let actx = null;
+  // The sound every move makes, from songs/piece.js. Without that file it stays null and the app's own knocks play.
+  let actx = null, tock = null;
   function sound(kind) {
     if (!G.soundOn) return;
     try {
       actx = actx || new (window.AudioContext || window.webkitAudioContext)();
-      const t = actx.currentTime, o = actx.createOscillator(), g = actx.createGain();
-      o.type = 'triangle';
-      o.frequency.value = { move: 340, cap: 210, check: 560, end: 260 }[kind] || 340;
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(0.22, t + 0.006);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + (kind === 'end' ? 0.5 : 0.13));
-      o.connect(g).connect(actx.destination);
-      o.start(t); o.stop(t + 0.55);
+      const wave = tock || CosmicMusic.moveSound(kind), buf = actx.createBuffer(1, wave.length, CosmicMusic.RATE), src = actx.createBufferSource(), g = actx.createGain();
+      buf.copyToChannel(wave, 0);
+      src.buffer = buf;
+      g.gain.value = 0.55;
+      src.connect(g).connect(actx.destination);
+      src.start();
     } catch { /* audio not available */ }
   }
 
@@ -752,7 +910,7 @@
   }
 
   function updateStatus() {
-    const bot = BOTS[G.botIdx];
+    const bot = BOTS[G.botIdx], note = G.standIn ? ' ' + G.standIn : '';
     if (!G.started) {
       return setStatus(G.mode === 'watch' ? 'Pick two bots and press Start match.'
         : both() ? 'Press Start board to move for both sides.' : 'Pick a bot and press New game.');
@@ -771,7 +929,7 @@
         return setStatus(G.over.winner === -1 ? `Draw by ${G.over.reason}.` : `${sideName(G.over.winner)} wins by ${G.over.reason}.`, 'good');
       }
       if (G.paused) return setStatus('Paused. Press Resume to continue.');
-      return setStatus(`${sideName(G.pos.side)} is thinking…`);
+      return setStatus(`${sideName(G.pos.side)} is thinking…${note}`);
     }
     if (G.over) {
       const msg = G.over.winner === -1 ? `Draw by ${G.over.reason}.`
@@ -779,8 +937,8 @@
       return setStatus(msg, G.over.winner === G.playerColor ? 'good' : G.over.winner === -1 ? '' : 'alert');
     }
     const check = G.pos.inCheck();
-    if (G.thinking) return setStatus(`${bot.name} is thinking…`);
-    if (G.pos.side === G.playerColor) return setStatus(check ? 'You are in check!' : 'Your move.', check ? 'alert' : '');
+    if (G.thinking) return setStatus(`${bot.name} is thinking…${note}`);
+    if (G.pos.side === G.playerColor) return setStatus((check ? 'You are in check!' : 'Your move.') + note, check ? 'alert' : '');
     setStatus(`${bot.name} to move.`);
   }
 
@@ -805,7 +963,7 @@
     $('stopBtn').title = practice ? 'Clear the board and go back to the menu' : 'Stop the match and go back to the menu';
     document.querySelector('.actions').classList.toggle('watching', w || practice);
     $('nextBtn').hidden = !(G.over && G.awaitNext);
-    $('pgnCopyBtn').hidden = !(G.started && lineUci().length && (G.over || both()));
+    $('pgnCopyBtn').hidden = !(G.started && lineUci().length);
     document.querySelectorAll('.pgn-out').forEach(x => x.remove()); // left from an earlier position
     $('pauseBtn').textContent = G.paused ? '▶ Resume' : '⏸ Pause';
     $('pauseBtn').disabled = !w || !!G.over;
@@ -852,7 +1010,8 @@
     G.startFen = boardFen();
     G.pos = new C.Position(G.startFen);
     G.uci = []; G.san = []; G.future = []; G.pgn = null;
-    G.over = null; G.started = true; G.startedAt = new Date(); G.userFlip = false;
+    G.over = null; G.started = true; G.startedAt = new Date(); G.userFlip = false; G.standIn = '';
+    G.histId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     G.selected = -1; G.targets = []; G.lastMove = null; G.hint = null; G.evalCp = 0;
     hidePromo();
     $('modal').hidden = true;
@@ -869,7 +1028,7 @@
     G.startFen = boardFen();
     G.pos = new C.Position(G.startFen);
     G.uci = []; G.san = []; G.future = []; G.pgn = null;
-    G.started = false; G.over = null; G.userFlip = false; G.watch = null; G.paused = false;
+    G.started = false; G.over = null; G.userFlip = false; G.watch = null; G.paused = false; G.histId = null;
     G.selected = -1; G.targets = []; G.lastMove = null; G.hint = null; G.evalCp = 0;
     if (G.mode !== 'play') G.playerColor = WHITE;
     else if (G.colorChoice !== 'r') G.playerColor = G.colorChoice === 'w' ? WHITE : BLACK;
@@ -906,7 +1065,8 @@
     const st = G.pos.status();
     G.over = st.over ? st : null;
     G.awaitNext = !!G.over; // the final position stays up until Next is pressed
-    sound(st.over ? 'end' : st.check ? 'check' : flags & C.F_CAP ? 'cap' : 'move');
+    saveToHistory();
+    sound(st.over ? 'end' : st.check ? 'check' : flags & C.F_CAP ? 'cap' : flags & C.F_CASTLE ? 'castle' : 'move');
     render(animate ? anim : null);
     requestReview();
     if (!G.over) maybeBotMove();
@@ -945,7 +1105,9 @@
         G.thinking = false;
         const m = G.pos.moveFromUci(r.uci);
         if (!m) { setStatus('Bot returned an illegal move.', 'alert'); return; }
-        if (r.depth > 0 && !bot.opts.noise) G.evalCp = mover === WHITE ? r.score : -r.score;
+        // The bar shows Stockfish's own scores when it rates the moves, so other bots leave it alone.
+        const judged = reviewEngine.usesStockfish && reviewEngine.usesStockfish() && !bot.opts.stockfish;
+        if (r.depth > 0 && !bot.opts.noise && !judged) G.evalCp = mover === WHITE ? r.score : -r.score;
         applyMove(m);
       };
       go();
@@ -983,6 +1145,7 @@
       if (G.pos.side === G.playerColor) poppedPlayer = true;
     }
     G.over = null;
+    saveToHistory();
     G.selected = -1; G.targets = []; G.hint = null;
     resetReview(G.uci.length);
     for (const j of [...G.popped]) if (j >= G.uci.length) G.popped.delete(j);
@@ -1009,6 +1172,7 @@
     cancelEngine();
     G.over = { over: true, winner: botColor(), result: botColor() === WHITE ? '1-0' : '0-1', reason: 'resignation' };
     G.awaitNext = false;
+    saveToHistory();
     sound('end');
     render();
     showGameOver();
@@ -1130,6 +1294,7 @@
     resetReview(0);
     G.analysis = []; G.marks = []; G.popped = new Set();
     G.pgn = Object.assign(gameInfo(res), { text });
+    G.histId = null; // someone else's game, not one played here
     G.startFen = res.fen;
     G.pos = new C.Position(res.fen);
     G.future = res.moves;
@@ -1463,7 +1628,7 @@
     });
     renderSetup();
     $('eloRange').value = CUSTOM.elo;
-    $('eloVal').textContent = CUSTOM.elo;
+    if (document.activeElement !== $('eloVal')) $('eloVal').value = CUSTOM.elo; // not while it is being typed
     $('eloTier').textContent = eloTier(CUSTOM.elo);
   }
 
@@ -1471,17 +1636,29 @@
   $('eloRange').min = ELO_MIN; $('eloRange').max = ELO_MAX;
   $('eloRange').addEventListener('input', e => {
     setCustomElo(+e.target.value);
-    $('eloVal').textContent = CUSTOM.elo;
+    $('eloVal').value = CUSTOM.elo;
     $('eloTier').textContent = eloTier(CUSTOM.elo);
   });
-  $('eloRange').addEventListener('change', () => {
-    store.set('elo', CUSTOM.elo);
+  $('eloRange').addEventListener('change', customEloSet);
+  // The number itself can be typed, for any rating the slider would skip. Too low or too high becomes the nearest one allowed.
+  $('eloVal').addEventListener('input', e => {
+    e.target.value = e.target.value.replace(/\D/g, '');
+    if (!e.target.value) return;
+    setCustomElo(+e.target.value);
     renderBotList();
     renderBars();
+  });
+  $('eloVal').addEventListener('change', e => { e.target.value = CUSTOM.elo; customEloSet(true); });
+  $('eloVal').addEventListener('blur', e => { e.target.value = CUSTOM.elo; });
+  $('eloVal').addEventListener('focus', e => e.target.select());
+  $('eloVal').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
+  function customEloSet(typed) {
+    store.set('elo', CUSTOM.elo);
+    if (typed !== true) { renderBotList(); renderBars(); } // already done while typing, and a click on a bot must not lose its button
     if (G.started && !G.over && G.uci.length && BOTS[G.botIdx].custom) {
       setStatus(`Custom bot is now rated ${CUSTOM.elo}. It applies from its next move.`);
     }
-  });
+  }
 
   // Setup screen: "You vs bot" shows the bot list and colour choice; "Bot vs bot" shows two bot pickers.
   function renderSetup() {
@@ -1688,31 +1865,42 @@
   });
   $('modalMenu').onclick = goToMenu;
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { $('modal').hidden = true; $('themePop').hidden = true; if (!clip.job) closeClip(); closeBotMaker(); deselect(); }
+    if (e.key === 'Escape') { $('modal').hidden = true; $('themePop').hidden = true; if (!clip.job) closeClip(); closeBotMaker(); closeHistory(); deselect(); }
     const typing = /^(TEXTAREA|INPUT|SELECT)$/.test((e.target && e.target.tagName) || '');
-    if (both() && G.started && !typing && $('modal').hidden && $('clipModal').hidden) {
+    if (both() && G.started && !typing && $('modal').hidden && $('clipModal').hidden && $('histModal').hidden) {
       const step = { ArrowLeft: G.uci.length - 1, ArrowRight: G.uci.length + 1, Home: 0, End: lineUci().length }[e.key];
       if (step != null) { e.preventDefault(); goTo(step); }
     }
     if (e.key === 'F11') { e.preventDefault(); toggleFullscreen(); }
   });
 
-  // ---------------- Board style ----------------
+  // ---------------- Board and piece style ----------------
   function applyTheme() {
     for (const [k, v] of themeVars(THEMES[G.theme])) document.documentElement.style.setProperty(k, v);
     document.querySelectorAll('#themePop button').forEach(b => {
-      b.classList.toggle('active', b.dataset.theme === G.theme);
-      b.setAttribute('aria-pressed', b.dataset.theme === G.theme);
+      const on = b.dataset.theme ? b.dataset.theme === G.theme : b.dataset.pieces === G.pieces;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on);
     });
   }
-  $('themePop').innerHTML = Object.entries(THEMES).map(([id, T]) =>
+  $('themePop').innerHTML = '<h3>Board</h3>' + Object.entries(THEMES).map(([id, T]) =>
     `<button type="button" data-theme="${id}" style="${themeVars(T).map(([k, v]) => `${k}:${v}`).join(';')}">
-      <span class="mini"><i>${pieceSvg(KING, BLACK)}</i><i>${pieceSvg(5, WHITE)}</i><i>${pieceSvg(2, WHITE)}</i><i>${pieceSvg(PAWN, BLACK)}</i></span>${T.name}</button>`).join('');
+      <span class="mini"><i>${pieceSvg(KING, BLACK)}</i><i>${pieceSvg(5, WHITE)}</i><i>${pieceSvg(2, WHITE)}</i><i>${pieceSvg(PAWN, BLACK)}</i></span>${T.name}</button>`).join('') + '<h3>Pieces</h3>' + Object.entries(PIECE_SETS).map(([id, S]) =>
+    `<button type="button" data-pieces="${id}"><span class="mini row">${[[KING, WHITE], [2, BLACK], [5, WHITE], [PAWN, BLACK]].map(([t, c]) => `<i>${pieceSvg(t, c, id)}</i>`).join('')}</span>${S.name}</button>`).join('');
   $('themePop').addEventListener('click', e => {
-    const b = e.target.closest('[data-theme]');
+    const b = e.target.closest('button');
     if (!b) return;
-    G.theme = b.dataset.theme;
-    store.set('theme', G.theme);
+    if (b.dataset.theme) {
+      G.theme = b.dataset.theme;
+      store.set('theme', G.theme);
+    } else {
+      G.pieces = b.dataset.pieces;
+      store.set('pieces', G.pieces);
+      // Swap every piece on the page, except the samples of each set.
+      document.querySelectorAll('.pc[data-piece]').forEach(el => {
+        if (!el.closest('[data-pieces]')) el.outerHTML = pieceSvg(...el.dataset.piece.split(' ').map(Number));
+      });
+    }
     applyTheme();
   });
   $('themeBtn').onclick = () => { $('themePop').hidden = !$('themePop').hidden; };
@@ -1720,7 +1908,7 @@
   applyTheme();
 
   // ---------------- Clip maker: a PGN becomes a video ----------------
-  const clip = Object.assign({ music: 'raya', board: 'mono', speed: 'normal', shape: 'tall', marks: true, effects: false }, store.get('clip', {}), {
+  const clip = Object.assign({ music: 'raya', board: 'mono', speed: 'normal', shape: 'tall', marks: true, effects: false, ending: true, attacks: false }, store.get('clip', {}), {
     side: WHITE, theme: G.theme, // chosen each time the window opens
     game: null, // the parsed PGN
     who: { key: '', names: ['', ''], elos: ['', ''] }, // the players' names and ratings, from the PGN until you change them
@@ -1747,6 +1935,10 @@
     const sans = lineSan();
     if (!sans.length) return '';
     if (G.pgn && G.pgn.plies === sans.length) return G.pgn.text;
+    return writePgn(sans).text;
+  }
+  // The game on the board as a PGN, with its players and how it ended (null while it isn't over).
+  function writePgn(sans) {
     const bots = [WHITE, BLACK].map(botIdxFor);
     // Stepped back through the line: the result is the one at its end, not at the position shown.
     const end = G.future.length ? linePosition(gameLine(), sans.length).status() : G.over;
@@ -1754,7 +1946,7 @@
     const d = G.startedAt || new Date(), two = n => String(n).padStart(2, '0');
     const names = bots.map((i, c) => (G.pgn ? G.pgn.names[c] : i >= 0 ? botLabel(BOTS[i]) : both() ? colorWord(c) : 'You'));
     const tags = { Event: 'Cosmic Chess', Site: 'Cosmic Chess', Date: `${d.getFullYear()}.${two(d.getMonth() + 1)}.${two(d.getDate())}`, Round: '-',
-      White: names[WHITE], Black: names[BLACK], Result: over ? over.result : '*' };
+      White: names[WHITE], Black: names[BLACK], Result: !over ? '*' : over.winner === -1 ? '1/2-1/2' : over.result };
     if (G.pgn) for (const c of [WHITE, BLACK]) if (G.pgn.elos[c]) tags[colorWord(c) + 'Elo'] = G.pgn.elos[c];
     bots.forEach((i, c) => { if (i >= 0) tags[colorWord(c) + 'Elo'] = String(BOTS[i].elo); });
     if (over) tags.Termination = over.winner === -1 ? `Drawn by ${over.reason}` : `${names[over.winner]} won by ${over.reason}`;
@@ -1766,23 +1958,25 @@
       if (side === BLACK) n++;
       side ^= 1;
     });
-    return Object.entries(tags).map(([k, v]) => `[${k} "${v.replace(/["\\]/g, '\\$&')}"]`).join('\n') + '\n\n' +
+    const pgn = Object.entries(tags).map(([k, v]) => `[${k} "${v.replace(/["\\]/g, '\\$&')}"]`).join('\n') + '\n\n' +
       `${text}${tags.Result}`.replace(/(.{1,80})(?: |$)/g, '$1\n').trim();
+    return { text: pgn, names, over };
   }
 
   // Copies the game's PGN. If the clipboard is blocked, shows the text under the button instead.
-  async function copyPgn(btn) {
-    const pgn = currentPgn();
+  async function copyPgn(btn, pgn = currentPgn(), shown = null) { // shown: a text box that already has it
     if (!pgn) return;
     let ok = true;
     try { await navigator.clipboard.writeText(pgn); } catch {
-      const t = document.createElement('textarea');
-      t.value = pgn; t.readOnly = true; t.rows = 5; t.className = 'pgn-out'; t.setAttribute('aria-label', 'PGN of this game');
-      document.querySelectorAll('.pgn-out').forEach(x => x.remove());
-      btn.after(t);
-      t.select();
+      const t = shown || document.createElement('textarea');
+      if (!shown) {
+        t.value = pgn; t.readOnly = true; t.rows = 5; t.className = 'pgn-out'; t.setAttribute('aria-label', 'PGN of this game');
+        document.querySelectorAll('.pgn-out').forEach(x => x.remove());
+        btn.after(t);
+      }
+      t.focus(); t.select();
       try { ok = document.execCommand('copy'); } catch { ok = false; }
-      if (ok) t.remove();
+      if (ok && !shown) t.remove();
     }
     btn.textContent = ok ? '✓ PGN copied' : 'Press Ctrl+C to copy';
     clearTimeout(btn.timer);
@@ -1790,6 +1984,86 @@
   }
   $('modalPgn').onclick = e => copyPgn(e.currentTarget);
   $('pgnCopyBtn').onclick = e => copyPgn(e.currentTarget);
+
+  // ---------------- Game history ----------------
+  // Every game played here, newest first: { id, at, names: [white, black], you: your colour or null, plies, winner, reason, pgn }.
+  // winner is WHITE, BLACK or -1 for a draw; reason is '' while the game isn't finished.
+  // A game is saved again after each move, so one you leave or close the app on is kept too.
+  const HISTORY_MAX = 300;
+  const readHistory = () => {
+    const list = store.get('history', []);
+    return Array.isArray(list) ? list.filter(g => g && g.id && Array.isArray(g.names) && typeof g.pgn === 'string') : [];
+  };
+  function saveToHistory() {
+    if (!G.histId) return;
+    const sans = lineSan(), list = readHistory(), i = list.findIndex(g => g.id === G.histId);
+    const { text, names, over } = writePgn(sans);
+    if (!sans.length || (!over && sans.length < 2)) { // nothing worth keeping (yet, or after taking moves back)
+      if (i >= 0) { list.splice(i, 1); store.set('history', list); }
+      return;
+    }
+    const game = { id: G.histId, at: +G.startedAt, names: [names[WHITE], names[BLACK]], you: G.watch || both() ? null : G.playerColor,
+      plies: sans.length, winner: over ? over.winner : -1, reason: over ? over.reason : '', pgn: text };
+    if (i >= 0) list[i] = game; else list.unshift(game);
+    store.set('history', list.slice(0, HISTORY_MAX));
+  }
+
+  const histWhen = at => {
+    const d = new Date(at), year = d.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' };
+    return d.toLocaleString(undefined, { month: 'short', day: 'numeric', ...year, hour: 'numeric', minute: '2-digit' });
+  };
+  function historyRow(g) {
+    const moves = Math.ceil(g.plies / 2), draw = g.winner < 0;
+    const ended = !g.reason ? 'Not finished' : draw ? `Draw by ${g.reason}` : `${g.names[g.winner]} won by ${g.reason}`;
+    const tone = !g.reason || draw ? '' : g.you == null ? 'done' : g.winner === g.you ? 'won' : 'lost';
+    const player = c => `<span class="${g.reason && g.winner === c ? 'winner' : ''}">${c === WHITE ? '♔' : '♚'} ${escapeHtml(g.names[c])}</span>`;
+    return `<li data-id="${escapeHtml(g.id)}"><div class="hist-row">
+        <div class="hist-info">
+          <div class="hist-names">${player(WHITE)}<i>vs</i>${player(BLACK)}</div>
+          <div class="hist-end ${tone}">${escapeHtml(ended)}</div>
+          <div class="hist-when">${histWhen(g.at)}</div>
+        </div>
+        <div class="hist-moves"><b>${moves}</b>${moves === 1 ? 'move' : 'moves'}</div>
+        <button type="button" class="small" data-act="pgn" aria-expanded="false">PGN</button>
+        <button type="button" class="small hist-del" data-act="delete" title="Delete this game" aria-label="Delete this game">🗑</button>
+      </div></li>`;
+  }
+  function renderHistory() {
+    const list = readHistory();
+    $('histCount').textContent = list.length ? `${list.length} ${list.length === 1 ? 'game' : 'games'}` : '';
+    $('histList').innerHTML = list.map(historyRow).join('');
+    $('histEmpty').hidden = !!list.length;
+  }
+  $('histBtn').onclick = () => { renderHistory(); $('histModal').hidden = false; $('histList').scrollTop = 0; };
+  const closeHistory = () => { $('histModal').hidden = true; };
+  $('histClose').onclick = closeHistory;
+  $('histList').addEventListener('click', e => {
+    const btn = e.target.closest('button'), li = btn && btn.closest('li');
+    if (!li) return;
+    const id = li.dataset.id, act = btn.dataset.act, box = li.querySelector('.hist-pgn');
+    if (act === 'delete') {
+      if (!btn.classList.contains('armed')) { // a second click deletes
+        btn.classList.add('armed'); btn.textContent = 'Delete?';
+        setTimeout(() => { btn.classList.remove('armed'); btn.textContent = '🗑'; }, 3000);
+        return;
+      }
+      store.set('history', readHistory().filter(g => g.id !== id));
+      if (id === G.histId) G.histId = null; // the game being played: don't bring it back on the next move
+      renderHistory();
+      return;
+    }
+    if (act === 'copy') { const shown = box.querySelector('textarea'); copyPgn(btn, shown.value, shown); return; }
+    btn.setAttribute('aria-expanded', !box);
+    if (box) { box.remove(); return; }
+    const game = readHistory().find(g => g.id === id);
+    if (!game) return;
+    li.insertAdjacentHTML('beforeend', `<div class="hist-pgn"><textarea readonly spellcheck="false" aria-label="PGN"></textarea>
+      <button type="button" data-act="copy">📋 Copy PGN</button></div>`);
+    const text = li.querySelector('textarea');
+    text.value = game.pgn;
+    text.style.height = Math.min(text.scrollHeight + 2, 260) + 'px';
+    li.scrollIntoView({ block: 'nearest' });
+  });
 
   const clipPlayers = () => ({ names: [WHITE, BLACK].map(c => clip.who.names[c].trim() || colorWord(c)), elos: clip.who.elos.map(e => e.trim()) });
 
@@ -1803,7 +2077,7 @@
     const base = +(res.headers.TimeControl || '').split('+')[0];
     let clocks = res.moves.some(m => m.clk) && base ? [mmss(base), mmss(base)] : null;
     const game = { boards: [Array.from(pos.board)], plies: [], startCheck: checkAt(), names: info.names, elos: info.elos, clocks,
-      title: `${info.names[WHITE]} vs ${info.names[BLACK]}`, sub: info.event };
+      title: `${info.names[WHITE]} vs ${info.names[BLACK]}` };
     let no = +res.fen.split(' ')[5] || 1, cp = 0;
     const marks = [], sides = [];
     res.moves.forEach((mv, i) => {
@@ -1819,7 +2093,7 @@
       const check = checkAt(), last = i === res.moves.length - 1;
       game.boards.push(Array.from(pos.board));
       game.plies.push({ from, to, slides, check, san: mv.san, no, color, clocks, mark: mk ? markCls(mk) : null, cp: analysis ? cp : null,
-        kind: last && pos.status().over ? 'end' : check >= 0 ? 'check' : flags & C.F_CAP ? 'cap' : 'move' });
+        kind: last && pos.status().over ? 'end' : check >= 0 ? 'check' : flags & C.F_CAP ? 'cap' : flags & C.F_CASTLE ? 'castle' : 'move' });
       if (color === BLACK) no++;
     });
     const st = pos.status();
@@ -1838,9 +2112,9 @@
   // The chosen music: one of the app's songs, your own, or nothing.
   const songOf = id => (id === 'song' ? clip.song : CosmicMusic.TRACKS.find(t => t.id === id)) || null;
   const clipBpm = () => (songOf(clip.music) || { bpm: 0 }).bpm;
-  const clipLook = () => ({ theme: THEMES[clip.theme], shape: clip.shape, speed: clip.speed, bpm: clipBpm(), edit: clip.style !== 'clean', montage: clip.style === 'montage',
+  const clipLook = () => ({ theme: THEMES[clip.theme], shape: clip.shape, speed: clip.speed, bpm: clipBpm(), edit: clip.style !== 'clean', montage: clip.style === 'montage', ending: clip.ending, attacks: clip.attacks,
     flipped: clip.side === BLACK, marks: MARKS,
-    art: pieceImage, pieces: PIECE_COLORS });
+    art: pieceImage, pieces: PIECE_SETS[G.pieces].chips });
 
   // Ratings already worked out for this game: by an earlier clip, or because it is on the board.
   function knownRatings(res) {
@@ -1862,7 +2136,7 @@
     const findLooks = () => { looks = uci.map((u, j) => ({ j, job: secondLook(line, j) })).filter(l => l.job); looked = looks.length; };
     if (!todo.length) { findLooks(); if (!looks.length) return Promise.resolve(out); }
     return new Promise((ok, bad) => {
-      const pool = Array.from({ length: Math.min(RATERS, todo.length || looks.length) }, makeEngine);
+      const pool = Array.from({ length: Math.min(RATERS, todo.length || looks.length) }, (_, i) => makeRater(i + 1));
       let busy = 0;
       const stop = () => pool.forEach(e => e.stop());
       signal.addEventListener('abort', () => { stop(); bad(new DOMException('Cancelled', 'AbortError')); }, { once: true });
@@ -1933,6 +2207,12 @@
       Object.assign(t, pcm);
     }).catch(e => { t.ready = null; throw e; }));
   }
+  const piece = { id: 'piece', name: 'piece sound' };
+  fetchSong(piece).then(() => {
+    const peak = piece.L.reduce((m, v) => Math.max(m, Math.abs(v)), 0), at = piece.L.findIndex(v => Math.abs(v) > peak * 0.05);
+    // Without the silence before it, so it plays right as the piece lands.
+    if (peak) tock = piece.L.slice(Math.max(0, at - 48)).map(v => (v * 0.95) / peak);
+  }).catch(() => {});
   async function musicPick(id) {
     const s = songOf(id);
     if (!s) return {};
@@ -1972,11 +2252,11 @@
   }
 
   function renderMusic() {
-    const row = (id, name, note) => `<div class="tune${clip.music === id ? ' active' : ''}">
+    const row = (id, name, note, copyrighted) => `<div class="tune${clip.music === id ? ' active' : ''}">
       ${id === 'none' ? '<span class="play"></span>' : `<button type="button" class="play" data-play="${id}" aria-label="${clip.playing && clip.playing.id === id ? 'Stop' : 'Play'} ${escapeHtml(name)}">${clip.playing && clip.playing.id === id ? '■' : '▶'}</button>`}
-      <button type="button" class="pick" data-tune="${id}" aria-pressed="${clip.music === id}"><b>${escapeHtml(name)}</b><span>${note}</span></button></div>`;
+      <button type="button" class="pick" data-tune="${id}" aria-pressed="${clip.music === id}"><b>${escapeHtml(name)}${copyrighted ? ' <i class="tune-tag">Copyrighted</i>' : ''}</b><span>${note}</span></button></div>`;
     const top = $('tunes').scrollTop;
-    $('tunes').innerHTML = CosmicMusic.TRACKS.map(t => row(t.id, t.name, `${t.note} · ${Math.round(t.bpm)} BPM`)).join('') +
+    $('tunes').innerHTML = CosmicMusic.TRACKS.map(t => row(t.id, t.name, `${t.note} · ${Math.round(t.bpm)} BPM`, t.copyrighted)).join('') +
       (clip.song ? row('song', clip.song.name, `Your song · ${Math.round(clip.song.bpm)} BPM`) : '') + row('none', 'No music', '');
     $('tunes').scrollTop = top;
     const s = songOf(clip.music);
@@ -2013,6 +2293,8 @@
     renderMusic();
     $('clipMarks').checked = clip.marks;
     $('clipSound').checked = clip.effects;
+    $('clipEnding').checked = clip.ending;
+    $('clipAttacks').checked = clip.attacks;
     const busy = !!clip.job, done = !!clip.done;
     $('clipFields').hidden = busy || done;
     $('clipBar').hidden = $('clipCancel').hidden = !busy;
@@ -2106,7 +2388,7 @@
       if (clip.music !== 'none' || clip.effects) {
         clipNote('Making the sound…');
         const pick = await musicPick(clip.music);
-        pcm = await musicWork('soundtrack', [Object.assign({ pieces: clip.effects }, sc.sound, pick)], job.signal);
+        pcm = await musicWork('soundtrack', [Object.assign({ pieces: clip.effects, tock }, sc.sound, pick)], job.signal);
       }
       clipNote('Making the video…');
       const out = await CosmicClip.make(sc, { canvas: $('clipCanvas'), pcm, signal: job.signal, onProgress: v => {
@@ -2144,7 +2426,7 @@
     document.body.appendChild(a); a.click(); a.remove();
   }
 
-  const saveClipPrefs = () => store.set('clip', { look: clip.style, board: clip.board, music: clip.music === 'song' ? store.get('clip', {}).music || 'raya' : clip.music, speed: clip.speed, shape: clip.shape, marks: clip.marks, effects: clip.effects });
+  const saveClipPrefs = () => store.set('clip', { look: clip.style, board: clip.board, music: clip.music === 'song' ? store.get('clip', {}).music || 'raya' : clip.music, speed: clip.speed, shape: clip.shape, marks: clip.marks, effects: clip.effects, ending: clip.ending, attacks: clip.attacks });
   document.querySelectorAll('[data-clip]').forEach(seg => seg.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -2170,6 +2452,8 @@
   $('songRange').addEventListener('change', () => { if (clip.playing) { stopMusic(); playMusic(clip.music); } });
   $('clipMarks').addEventListener('change', e => { clip.marks = e.target.checked; saveClipPrefs(); renderClip(); });
   $('clipSound').addEventListener('change', e => { clip.effects = e.target.checked; saveClipPrefs(); });
+  $('clipEnding').addEventListener('change', e => { clip.ending = e.target.checked; saveClipPrefs(); renderClip(); });
+  $('clipAttacks').addEventListener('change', e => { clip.attacks = e.target.checked; saveClipPrefs(); renderClip(); });
   $('clipPgn').addEventListener('input', () => { readClipPgn(); renderClip(); });
   for (const c of [WHITE, BLACK]) {
     $('clipName' + c).addEventListener('input', e => {

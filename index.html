@@ -22,9 +22,10 @@
         <span class="track"><span class="thumb"></span></span>
         <span>Custom move markers</span>
       </label>
+      <button id="histBtn" class="ghost small" title="See the games you have played">📜 History</button>
       <button id="clipBtn" class="ghost small" title="Turn a game into a video">🎬 Make a clip</button>
       <div class="pop-anchor">
-        <button id="themeBtn" class="ghost small" title="Change how the board looks" aria-haspopup="true">🎨 Board style</button>
+        <button id="themeBtn" class="ghost small" title="Change how the board and pieces look" aria-haspopup="true">🎨 Board style</button>
         <div class="theme-pop" id="themePop" hidden></div>
       </div>
       <button id="fsBtn" class="ghost small" title="Toggle fullscreen (F11)">⛶ Fullscreen</button>
@@ -94,10 +95,10 @@
           </div>
         </div>
         <div class="elo" id="eloBox" hidden>
-          <div class="elo-head"><span>Bot rating</span><span><b id="eloVal">1200</b> · <span id="eloTier"></span></span></div>
-          <input type="range" id="eloRange" step="50" aria-label="Custom bot rating">
-          <div class="elo-scale"><span>100</span><span>1200</span><span>2400</span></div>
-          <div class="elo-note">Ratings are rough estimates, not measured against rated players.</div>
+          <div class="elo-head"><span>Bot rating</span><span><input type="text" id="eloVal" inputmode="numeric" maxlength="4" autocomplete="off" aria-label="Custom bot rating, from 100 to 3500" title="Type any rating from 100 to 3500"> · <span id="eloTier"></span></span></div>
+          <input type="range" id="eloRange" step="50" aria-label="Custom bot rating slider">
+          <div class="elo-scale"><span>100</span><span>1800</span><span>3500</span></div>
+          <div class="elo-note">Drag the slider or type any number from 100 to 3500. Ratings are rough estimates, not measured against rated players.</div>
         </div>
         <button id="newBotBtn" class="new-bot" type="button">＋ Make your own bot</button>
         <div id="playAsBox">
@@ -197,6 +198,15 @@
     </form>
   </div>
 
+  <div class="modal" id="histModal" hidden>
+    <div class="modal-card hist-card" role="dialog" aria-labelledby="histTitle">
+      <button id="histClose" class="ghost small clip-x" aria-label="Close" title="Close">✕</button>
+      <h2 id="histTitle">Game history <span id="histCount"></span></h2>
+      <p id="histEmpty">No games yet. Every game you play from now on shows up here.</p>
+      <ol class="hist-list" id="histList"></ol>
+    </div>
+  </div>
+
   <div class="modal" id="clipModal" hidden>
     <div class="modal-card clip-card" role="dialog" aria-labelledby="clipTitle">
       <button id="clipClose" class="ghost small clip-x" aria-label="Close" title="Close">✕</button>
@@ -262,6 +272,8 @@
           <div class="clip-switches">
             <label class="switch"><input type="checkbox" id="clipMarks" role="switch"><span class="track"><span class="thumb"></span></span><span>Move ratings</span></label>
             <label class="switch"><input type="checkbox" id="clipSound" role="switch"><span class="track"><span class="thumb"></span></span><span>Sound effects</span></label>
+            <label class="switch" title="The result at the end of the clip: who won, and the accuracy of both players"><input type="checkbox" id="clipEnding" role="switch"><span class="track"><span class="thumb"></span></span><span>End screen</span></label>
+            <label class="switch" title="A red square under every piece that the move attacks"><input type="checkbox" id="clipAttacks" role="switch"><span class="track"><span class="thumb"></span></span><span>Show attacks</span></label>
           </div>
         </div>
         <div class="clip-note" id="clipNote" aria-live="polite"></div>
