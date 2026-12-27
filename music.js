@@ -16,6 +16,10 @@ function CosmicMusicModule() {
     { id: 'smezir', name: 'Smezir 2', note: 'Super slowed', bpm: 91.954, first: 0.145, from: 21, seconds: 261.2, loop: 352, rms: 0.452 },
     { id: 'xonada', name: 'Montagem Xonada', note: 'Brazilian phonk', copyrighted: true, bpm: 130, first: 0.451, from: 16, seconds: 60.44, loop: 96, rms: 0.474 },
     { id: 'mandala', name: 'Funk Mandala', note: 'Slowed', copyrighted: true, bpm: 102.453, first: 0.005, from: 9.7, seconds: 103.66, loop: 96, rms: 0.529 },
+    { id: 'perigosa', name: 'Montagem Perigosa', note: 'Brazilian phonk', bpm: 120, first: 0.025, from: 16, seconds: 80.025, loop: 128, rms: 0.484 },
+    { id: 'mira', name: 'Voce Na Mira', note: 'Brazilian phonk', bpm: 104, first: 0, from: 18.46, seconds: 166.154, loop: 256, rms: 0.579 },
+    { id: 'heavenly', name: 'Heavenly Jumpstyle', note: 'Jumpstyle', bpm: 130, first: 0.025, from: 14.79, seconds: 96.025, loop: 176, rms: 0.456 },
+    { id: 'hymn', name: 'Hymn For The Weekend', note: 'Pop', bpm: 90, first: 0.187, from: 88.18, seconds: 234.854, loop: 220, rms: 0.347 },
   ];
 
   const noise = seed => () => { seed = (seed * 16807) % 2147483647; return seed / 1073741823.5 - 1; };
@@ -124,9 +128,14 @@ function CosmicMusicModule() {
     return { bpm: Math.round(best.bpm * 100) / 100, first: (best.phase * 60) / best.bpm, peak: at / fps, rms: Math.sqrt(Math.max(1e-9, top / win)) };
   }
 
-  // Cuts `seconds` out of a song so that one of its beats, the first at or after `from`, falls exactly on `drop`.
+  // The beat of a song closest to `from`, in seconds.
+  function nearBeat(song, from) {
+    const beat = 60 / song.bpm;
+    return song.first + Math.max(0, Math.round((from - song.first) / beat)) * beat;
+  }
+  // Cuts `seconds` out of a song so that its beat closest to `from` falls exactly on `drop`.
   function cutSong(song, seconds, drop, from) {
-    const beat = 60 / song.bpm, on = song.first + Math.ceil((from - song.first) / beat - 1e-6) * beat;
+    const beat = 60 / song.bpm, on = nearBeat(song, from);
     const len = Math.ceil(seconds * RATE), total = song.L.length, gain = Math.min(3, 0.29 / song.rms);
     const start = Math.round((on - drop) * RATE), fade = 0.25 * RATE;
     // A clip longer than the song goes back a whole number of bars, so the beat carries on.
@@ -174,6 +183,6 @@ function CosmicMusicModule() {
     return mix(Object.assign({}, job, { music }));
   }
 
-  return { RATE, TRACKS, study, cutSong, moveSound, mix, soundtrack };
+  return { RATE, TRACKS, study, nearBeat, cutSong, moveSound, mix, soundtrack };
 }
 const CosmicMusic = CosmicMusicModule();

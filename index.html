@@ -240,8 +240,14 @@
           <h3>Music</h3>
           <div class="tunes" id="tunes" role="group" aria-label="Music"></div>
           <div class="song-from" id="songFrom" hidden>
-            <label for="songRange">The first move lands at <b id="songAt">0:00</b> in the song</label>
-            <input type="range" id="songRange" min="0" max="100" step="0.5">
+            <div class="song-at">
+              <label for="songAt">First move lands at</label>
+              <input type="text" id="songAt" maxlength="8" autocomplete="off" spellcheck="false" title="Type a time in the song, like 1:28">
+              <button type="button" class="small" id="songHear">▶ Hear it</button>
+              <button type="button" class="small" id="songReset" title="Go back to the song's usual start" aria-label="Go back to the song's usual start">↺</button>
+            </div>
+            <input type="range" id="songRange" min="0" max="100" step="0.5" aria-label="Where in the song the first move lands">
+            <p>Type a time like 1:28, or drag. It moves to the nearest beat so your moves stay in time.</p>
           </div>
           <button type="button" class="small song-btn" id="songBtn">🎵 Use your own song</button>
           <input type="file" id="songFile" accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac" hidden>

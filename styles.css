@@ -536,8 +536,15 @@ button.small { padding: 6px 10px; font-size: 13px; }
 .song-btn { width: 100%; margin-top: 8px; }
 .song-from { margin-top: 10px; font-size: 13px; color: var(--muted); }
 .song-from[hidden] { display: none; }
-.song-from b { color: var(--text); font-variant-numeric: tabular-nums; }
-.song-from input { width: 100%; margin: 6px 0 0; accent-color: var(--accent-2); }
+.song-at { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+.song-at input {
+  width: 74px; padding: 4px 6px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.22); background: rgba(0, 0, 0, 0.25);
+  color: var(--text); font: inherit; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center;
+}
+.song-at input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#songHear { min-width: 88px; font-variant-numeric: tabular-nums; }
+.song-from input[type=range] { width: 100%; margin: 8px 0 0; accent-color: var(--accent-2); }
+.song-from p { margin: 2px 0 0; font-size: 11.5px; }
 .clip-player { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .clip-player span { width: 18px; flex: none; text-align: center; font-size: 17px; }
 .clip-player input {

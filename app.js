@@ -2226,28 +2226,31 @@
     clip.playing = null;
     renderMusic();
   }
+  // Plays a song from its start time: what you hear first is what the first move lands on.
   async function playMusic(id) {
-    const same = clip.playing && clip.playing.id === id;
     stopMusic();
-    if (same) return;
-    const ctl = new AbortController(), me = clip.playing = { id, stop: () => ctl.abort() };
+    const me = clip.playing = { id, stop() {} };
     renderMusic();
     try {
       const ctx = actx = actx || new (window.AudioContext || window.webkitAudioContext)();
       ctx.resume();
-      const drop = 240 / songOf(id).bpm, pick = await musicPick(id);
+      const drop = 0.25, pick = await musicPick(id); // a quarter of a second to fade in, so the beat itself is at full volume
       if (clip.playing !== me) return;
-      const pcm = await musicWork('soundtrack', [Object.assign({ seconds: drop + 14, drop, lands: [], kinds: [], pieces: false }, pick)], ctl.signal);
-      if (clip.playing !== me) return;
+      const at = CosmicMusic.nearBeat(pick.song, pick.from);
+      const pcm = CosmicMusic.soundtrack(Object.assign({ seconds: drop + Math.min(20, songOf(id).seconds - at), drop, lands: [], kinds: [], pieces: false }, pick));
       const buf = ctx.createBuffer(2, pcm[0].length, CosmicMusic.RATE), src = ctx.createBufferSource();
       pcm.forEach((c, i) => buf.copyToChannel(c, i));
       src.buffer = buf; src.connect(ctx.destination);
       src.onended = () => { if (clip.playing === me) { clip.playing = null; renderMusic(); } };
+      const began = ctx.currentTime, tick = setInterval(() => {
+        if (clip.playing !== me) clearInterval(tick);
+        else if (clip.music === id) $('songHear').textContent = `■ ${mmss(Math.floor(at + Math.max(0, ctx.currentTime - began - drop)))}`;
+      }, 100);
       me.stop = () => { src.onended = null; src.stop(); };
       src.start();
     } catch (e) {
       if (clip.playing === me) { clip.playing = null; renderMusic(); }
-      if (e.name !== 'AbortError') clipNote(/missing/.test(e.message) ? e.message : 'The music could not be played here.', true);
+      clipNote(/missing/.test(e.message) ? e.message : 'The music could not be played here.', true);
     }
   }
 
@@ -2264,7 +2267,44 @@
     if (s) {
       $('songRange').max = Math.max(0, Math.floor(s.seconds - 5));
       $('songRange').value = s.from;
-      $('songAt').textContent = mmss(s.from);
+      $('songAt').value = clock(s.from);
+      $('songReset').hidden = s.from === s.home;
+      if (!clip.playing || clip.playing.id !== clip.music) $('songHear').textContent = '▶ Hear it';
+      else if (!/^■/.test($('songHear').textContent)) $('songHear').textContent = '■ Stop';
+    }
+  }
+
+  // Start times: 88.2 seconds is written 1:28.2, and can be typed as either.
+  const clock = s => { const t = Math.round(s * 10), r = t % 600; return `${Math.floor(t / 600)}:${String(Math.floor(r / 10)).padStart(2, '0')}${r % 10 ? '.' + (r % 10) : ''}`; };
+  function readClock(text) {
+    const m = /^(?:(\d{1,3}):)?(\d{1,3}(?:[.,]\d+)?)$/.exec(text.trim());
+    if (!m) return null;
+    return (m[1] ? +m[1] * 60 : 0) + parseFloat(m[2].replace(',', '.'));
+  }
+  function setStart(from) {
+    const s = songOf(clip.music);
+    s.from = Math.min(Math.max(0, from), Math.max(0, Math.floor(s.seconds - 5)));
+    if (clip.music !== 'song') {
+      const starts = store.get('starts', {});
+      if (s.from === s.home) delete starts[s.id]; else starts[s.id] = s.from;
+      store.set('starts', starts);
+    }
+    renderMusic();
+  }
+  // Takes over a time typed in the box. Returns whether it changed anything.
+  function typedStart() {
+    const s = songOf(clip.music);
+    if (!s || $('songAt').value.trim() === clock(s.from)) return false;
+    const t = readClock($('songAt').value);
+    if (t === null) { renderMusic(); return false; } // not a time: the old one stays
+    setStart(t);
+    return true;
+  }
+  {
+    const starts = store.get('starts', {});
+    for (const t of CosmicMusic.TRACKS) {
+      t.home = t.from;
+      if (Number.isFinite(starts[t.id])) t.from = Math.min(Math.max(0, starts[t.id]), Math.floor(t.seconds - 5));
     }
   }
 
@@ -2275,7 +2315,7 @@
       const pcm = await decodeSong(await file.arrayBuffer());
       if (pcm.seconds < 5) throw new Error('too short');
       const info = await musicWork('study', [pcm.L, pcm.R]);
-      clip.song = Object.assign({ name: file.name.replace(/\.[^.]+$/, ''), from: Math.floor(info.peak) }, pcm, info);
+      clip.song = Object.assign({ name: file.name.replace(/\.[^.]+$/, ''), from: Math.floor(info.peak), home: Math.floor(info.peak) }, pcm, info);
       clip.music = 'song';
       renderClip();
       $('tunes').scrollTop = $('tunes').scrollHeight;
@@ -2437,10 +2477,15 @@
     saveClipPrefs();
     renderClip();
   }));
+  // Plays a song, or stops it if it was already playing (unless its start was just changed).
+  const hearSong = (id, changed) => { if (clip.playing && clip.playing.id === id && !(changed && id === clip.music)) stopMusic(); else playMusic(id); };
+  // These buttons read a half-typed start time themselves, so pressing them shouldn't first take the box's focus away.
+  for (const id of ['tunes', 'songHear', 'songReset']) $(id).addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
   $('tunes').addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.dataset.play) { playMusic(b.dataset.play); return; }
+    const typed = typedStart();
+    if (b.dataset.play) { hearSong(b.dataset.play, typed); return; }
     clip.music = b.dataset.tune;
     if (clip.playing && clip.playing.id !== clip.music) stopMusic();
     saveClipPrefs();
@@ -2448,8 +2493,13 @@
   });
   $('songBtn').onclick = () => $('songFile').click();
   $('songFile').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) loadSong(f); });
-  $('songRange').addEventListener('input', e => { const s = songOf(clip.music); s.from = +e.target.value; $('songAt').textContent = mmss(s.from); });
-  $('songRange').addEventListener('change', () => { if (clip.playing) { stopMusic(); playMusic(clip.music); } });
+  $('songRange').addEventListener('input', e => { $('songAt').value = clock(+e.target.value); });
+  $('songRange').addEventListener('change', e => { setStart(+e.target.value); playMusic(clip.music); });
+  $('songAt').addEventListener('focus', e => e.target.select());
+  $('songAt').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (typedStart()) playMusic(clip.music); } });
+  $('songAt').addEventListener('change', () => { if (typedStart()) playMusic(clip.music); });
+  $('songHear').onclick = () => { const typed = typedStart(); hearSong(clip.music, typed); };
+  $('songReset').onclick = () => { setStart(songOf(clip.music).home); playMusic(clip.music); };
   $('clipMarks').addEventListener('change', e => { clip.marks = e.target.checked; saveClipPrefs(); renderClip(); });
   $('clipSound').addEventListener('change', e => { clip.effects = e.target.checked; saveClipPrefs(); });
   $('clipEnding').addEventListener('change', e => { clip.ending = e.target.checked; saveClipPrefs(); renderClip(); });
