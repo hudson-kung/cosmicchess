@@ -101,7 +101,8 @@ const CosmicClip = (() => {
     const jumps = [[1, 2], [1, -2], [-1, 2], [-1, -2], [2, 1], [2, -1], [-2, 1], [-2, -1]];
     if (isMega(piece)) { // everything it would land on
       const step = Math.min(2, color ? H - 1 - row : row - 1) * (color ? 1 : -1);
-      for (const [dr, dc] of isMegaPawn(piece) ? (step ? [[step, 2], [step, -2]] : []) : jumps.map(jump => jump.map(d => Math.sign(d) * (Math.abs(d) === 2 ? 12 : 4)))) {
+      const [far, aside] = Math.max(W, H) >= 14 && Math.min(W, H) >= 6 ? [12, 4] : [4, 2]; // a mega knight's jump
+      for (const [dr, dc] of isMegaPawn(piece) ? (step ? [[step, 2], [step, -2]] : []) : jumps.map(jump => jump.map(d => Math.sign(d) * (Math.abs(d) === 2 ? far : aside)))) {
         const r = row + dr, c = col + dc;
         if (r < 1 || r >= H || c < 0 || c > W - 2) continue;
         const on = bigBody(r * W + c, W).filter(s => board[s]);
@@ -258,8 +259,8 @@ const CosmicClip = (() => {
       const w = text(ctx, game.names[color], nx, y + h * 0.4, right - nx - (elo ? h * 1.1 : 0));
       if (elo) { ctx.fillStyle = V.muted; font(ctx, h * 0.32, 600); text(ctx, elo, nx + w + h * 0.16, y + h * 0.4, h * 0.95); }
       // Captured pieces and material lead
-      const now = countOf(game.boards[k]), VALUE = [0, 1, 3, 3, 5, 9, 0, 12, 5, 12, 0, 0, 0, 4], opp = (color ^ 1) << 4;
-      const taken = [1, 2, 3, 13, 8, 4, 5, MEGA, 7, 6].map(t => [t, Math.max(0, (startCount[opp | t] || 0) - (now[opp | t] || 0))]).filter(e => e[1]);
+      const now = countOf(game.boards[k]), VALUE = [0, 1, 3, 3, 5, 9, 0, 12, 5, 12, 0, 0, 0, 8], opp = (color ^ 1) << 4;
+      const taken = [1, 2, 3, 8, 4, 13, 5, MEGA, 7, 6].map(t => [t, Math.max(0, (startCount[opp | t] || 0) - (now[opp | t] || 0))]).filter(e => e[1]);
       const compact = taken.reduce((a, e) => a + e[1], 0) > 15;
       let cx = nx - 5, lead = 0;
       const cy = y + h * 0.52;

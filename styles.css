@@ -151,6 +151,7 @@ body.no-marks .board-badge, body.no-marks .moves .badge, body.no-marks .coach, b
 .sq.last::after { background: var(--last); }
 .sq.prev::after { content: ""; position: absolute; inset: 0; background: var(--prev); }
 .sq.sel::after { background: var(--sel); }
+.sq.pre::after { content: ""; position: absolute; inset: 0; background: rgba(235, 64, 52, 0.62); }
 .sq.hint::after { background: rgba(79, 209, 197, 0.55); animation: pulse 1.2s infinite; }
 .sq.check::after { background: radial-gradient(circle, rgba(255, 60, 60, 0.95) 0%, rgba(255, 60, 60, 0.5) 45%, transparent 75%); }
 .sq.hover::after { box-shadow: inset 0 0 0 4px rgba(255, 255, 255, 0.75); }

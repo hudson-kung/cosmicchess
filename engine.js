@@ -18,8 +18,8 @@ function CosmicChessModule(wide, high, shared) {
   // Mega pieces stand on 2 by 2 squares, move all at once and take everything they land on.
   // One is taken whole by a capture on any of its squares.
   // The bottom left square holds the piece's code and gives its place in moves. The others hold 10, 11 and 12: bottom right, top left, top right.
-  // MEGA is the mega knight. It jumps 12 squares one way and 4 to the side, over anything, and never less. So it can't move
-  // at all unless the board is at least 14 squares long and 6 wide, or the other way round.
+  // MEGA is the mega knight. It jumps 12 squares one way and 4 to the side, over anything, and never less. Boards without room
+  // for that, less than 14 squares long or 6 wide (either way round), have it jump 4 and 2 instead: a knight's move at its own size.
   // MEGA_PAWN goes 2 squares forward, or 4 when it still stands on its second row, and takes diagonally, 2 forward and
   // 2 to the side. With one row left it goes 1 forward instead. On the last row it turns into two pieces, one on each square there.
   const MEGA = 9, MEGA_PAWN = 13;
@@ -82,7 +82,8 @@ function CosmicChessModule(wide, high, shared) {
     RIDER_RAYS[sq] = KN_OFF.map(line);
   }
 
-  const BIG_OFF = KN_OFF.map(offset => offset.map(d => Math.sign(d) * (Math.abs(d) === 2 ? 12 : 4)));
+  const [FAR, ASIDE] = Math.max(W, H) >= 14 && Math.min(W, H) >= 6 ? [12, 4] : [4, 2];
+  const BIG_OFF = KN_OFF.map(offset => offset.map(d => Math.sign(d) * (Math.abs(d) === 2 ? FAR : ASIDE)));
   const fits = (r, c) => r >= 1 && r < H && c >= 0 && c < W - 1;
   for (let sq = 0; sq < N; sq++) {
     const r = ROW[sq], c = COL[sq];
@@ -614,13 +615,16 @@ function CosmicChessModule(wide, high, shared) {
   // ---- Evaluation ----
   // The three other squares of a mega piece count for nothing, so adding up a board counts each one once.
   // VAL: plain piece values, used for move ordering and by the app (sacrifice detection).
-  const VAL = [0, 100, 320, 330, 500, 900, 0, 1300, 500, 1200, 0, 0, 0, 400];
+  // The mega pawn counts 8 points in the app's score, but bots that believe that give up too much for it and lose far more games.
+  // The same goes for a mega knight on a small board, where its short jump makes it worth about half.
+  const MEGA_WORTH = FAR === 12 ? 1200 : 600;
+  const VAL = [0, 100, 320, 330, 500, 900, 0, 1300, 500, MEGA_WORTH, 0, 0, 0, 400];
   const SPARE_KING = 400; // worth of a king that can be captured
-  const VICTIM = [0, 100, 320, 330, 500, 900, SPARE_KING, 1300, 500, 1200, 0, 0, 0, 400];
-  const SEE_VAL = [0, 100, 320, 330, 500, 900, 20000, 1300, 500, 1200, 0, 0, 0, 400];
+  const VICTIM = [0, 100, 320, 330, 500, 900, SPARE_KING, 1300, 500, MEGA_WORTH, 0, 0, 0, 400];
+  const SEE_VAL = [0, 100, 320, 330, 500, 900, 20000, 1300, 500, MEGA_WORTH, 0, 0, 0, 400];
   // Separate middlegame / endgame values; the score blends them by how much material is left.
-  const MG_VAL = [0, 82, 337, 365, 477, 1025, 0, 1420, 490, 1200, 0, 0, 0, 360];
-  const EG_VAL = [0, 94, 281, 297, 512, 936, 0, 1290, 480, 1200, 0, 0, 0, 420];
+  const MG_VAL = [0, 82, 337, 365, 477, 1025, 0, 1420, 490, MEGA_WORTH, 0, 0, 0, 360];
+  const EG_VAL = [0, 94, 281, 297, 512, 936, 0, 1290, 480, MEGA_WORTH, 0, 0, 0, 420];
   const PHASE = [0, 0, 1, 1, 2, 4, 0, 5, 2, 3, 0, 0, 0, 1];
   // A mega pawn's bonus by how many steps it is from the last row, where it becomes two queens.
   const MEGA_RUN_MG = [0, 170, 70, 25], MEGA_RUN_EG = [0, 330, 150, 60];

@@ -248,8 +248,8 @@
       `</defs><style>${S.style('svg', 'g', c)}</style>${S.art(type, c)}</svg>`;
   };
   const PIECE_NAME = ['', 'pawn', 'knight', 'bishop', 'rook', 'queen', 'king', 'amazon', 'knightrider', 'mega knight', '', '', '', 'mega pawn'];
-  const VALUE = [0, 1, 3, 3, 5, 9, 0, 12, 5, 12, 0, 0, 0, 4];
-  const BY_VALUE = [PAWN, 2, 3, MEGA_PAWN, RIDER, 4, 5, MEGA, AMAZON, KING]; // the order pieces are listed in
+  const VALUE = [0, 1, 3, 3, 5, 9, 0, 12, 5, 12, 0, 0, 0, 8];
+  const BY_VALUE = [PAWN, 2, 3, RIDER, 4, MEGA_PAWN, 5, MEGA, AMAZON, KING]; // the order pieces are listed in
 
   const store = {
     get(k, d) { try { const v = localStorage.getItem('cosmicchess.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -303,7 +303,7 @@
     colorChoice: store.get('color', 'w'),
     userFlip: false,
     over: null, started: false,
-    selected: -1, targets: [], legal: [],
+    selected: -1, targets: [], premoves: [], // premoves: [{ from, to }], played one at a time after the opponent's moves
     lastMove: null, hint: null,
     thinking: false, pendingPromo: null,
     soundOn: store.get('sound', true),
@@ -458,7 +458,7 @@
   function cancelEngine() {
     botEngine.cancel();
     if (STOCKFISH) { stockfishAsk++; STOCKFISH.stop(); }
-    G.thinking = false;
+    G.thinking = false; G.premoves = [];
     G.botToken = (G.botToken || 0) + 1;
   }
 
@@ -564,7 +564,7 @@
   function materialLead(line, j) {
     const pos = linePosition(line, j);
     let lead = 0;
-    for (const p of pos.board) if (p) lead += (C.colorOf(p) === pos.side ? 1 : -1) * C.VAL[C.typeOf(p)];
+    for (const p of pos.board) if (p) lead += (C.colorOf(p) === pos.side ? 1 : -1) * pos.E.VAL[C.typeOf(p)];
     return lead;
   }
 
@@ -725,7 +725,7 @@
   const online = () => G.mode === 'party';
   // Who you play against: a bot, or in a party your friend.
   const foe = () => (online() ? party.friend : matching() ? RIVAL : BOTS[G.botIdx]);
-  const playerTurn = () => !G.watch && G.started && !G.over && !G.thinking && (both() || G.pos.side === G.playerColor) && (!online() || party.phase === 'on');
+  const playerTurn = () => !G.watch && G.started && !G.over && !G.thinking && !G.premoves.length && (both() || G.pos.side === G.playerColor) && (!online() || party.phase === 'on');
   const colorWord = c => (c === WHITE ? 'White' : 'Black');
   const botByName = name => {
     const i = BOTS.findIndex(b => botKey(b) === name);
@@ -802,8 +802,9 @@
     }
     const trail = j => (G.uci[j] ? moveSquares(G.uci[j], G.san[j]) : new Set());
     const lastMove = G.lastMove ? trail(G.uci.length - 1) : new Set(), prevMove = trail(G.uci.length - 2);
-    const chosen = G.selected < 0 ? [] : G.pos.E.bodyOf(G.pos.board, G.selected);
-    const takes = sq => G.pos.board[sq] || (G.pos.ep === sq && C.typeOf(G.pos.board[G.selected]) === PAWN);
+    const { board: shown, squares: planned } = withPremoves();
+    const chosen = G.selected < 0 ? [] : G.pos.E.bodyOf(shown, G.selected);
+    const takes = sq => shown[sq] || (G.pos.ep === sq && C.typeOf(shown[G.selected]) === PAWN);
     for (let d = 0; d < W * H; d++) {
       const sq = toDisp(d), r = Math.floor(sq / W), c = sq % W;
       const el = document.createElement('div');
@@ -811,6 +812,7 @@
       el.dataset.sq = sq;
       if (lastMove.has(sq)) el.classList.add('last');
       else if (prevMove.has(sq)) el.classList.add('prev');
+      if (planned.has(sq)) el.classList.add('pre');
       if (chosen.includes(sq)) el.classList.add('sel');
       if (G.hint && G.hint.has(sq)) el.classList.add('hint');
       if (sq === checkSq) el.classList.add('check');
@@ -832,14 +834,14 @@
     if (holdsMega()) {
       for (const to of G.targets) {
         const [x, y] = bigMiddle(to), dot = document.createElement('div');
-        dot.className = 'big-dot' + (G.pos.E.bigBody(to).some(q => G.pos.board[q]) ? ' cap' : '');
+        dot.className = 'big-dot' + (G.pos.E.bigBody(to).some(q => shown[q]) ? ' cap' : '');
         dot.dataset.to = to;
         dot.style.left = x * 100 / W + '%'; dot.style.top = y * 100 / H + '%';
         sqEl.appendChild(dot);
       }
     }
   }
-  const holdsMega = () => G.selected >= 0 && C.isBig(C.typeOf(G.pos.board[G.selected]));
+  const holdsMega = () => G.selected >= 0 && C.isBig(C.typeOf(withPremoves().board[G.selected]));
   // Where a mega piece's four squares meet on screen, in squares from the top left of the board.
   const bigMiddle = sq => { const d = toDisp(sq), W = G.pos.W, x = d % W, y = Math.floor(d / W); return flipped() ? [x, y + 1] : [x + 1, y]; };
 
@@ -855,14 +857,14 @@
     const layer = $('pieces');
     layer.innerHTML = '';
     pieceEls.clear();
-    const b = G.pos.board;
+    const b = withPremoves().board;
     for (let sq = 0; sq < b.length; sq++) {
       const p = b[sq];
       if (!p || C.isPart(C.typeOf(p))) continue; // a mega piece is drawn once, not on each square
       const el = document.createElement('div');
       el.className = 'piece ' + (C.colorOf(p) === WHITE ? 'w' : 'b') + (C.isBig(C.typeOf(p)) ? ' mega' : '');
       el.innerHTML = pieceSvg(C.typeOf(p), C.colorOf(p));
-      const startSq = anim && anim.has(sq) ? anim.get(sq) : sq;
+      const startSq = anim && anim.has(sq) && p === G.pos.board[sq] ? anim.get(sq) : sq;
       placeEl(el, startSq);
       layer.appendChild(el);
       for (const q of G.pos.E.bodyOf(b, sq)) pieceEls.set(q, el);
@@ -870,6 +872,14 @@
         el.style.zIndex = 5;
         el.getBoundingClientRect(); // flush so the transition runs
         placeEl(el, sq);
+      }
+    }
+    if (drag) { // the piece in your hand stays there while the board is drawn again
+      const p = b[drag.sq];
+      if (!p || !canHold(p)) drag = null;
+      else {
+        drag.el = pieceEls.get(drag.sq);
+        if (drag.moved) { drag.el.classList.add('dragging'); carry(drag.el, drag.last); }
       }
     }
   }
@@ -1014,6 +1024,7 @@
     }
     if (online() && party.phase !== 'on') return setStatus(partyNews(), 'alert');
     const check = G.pos.inCheck();
+    if (G.premoves.length) return setStatus(`${G.premoves.length} premove${G.premoves.length > 1 ? 's' : ''} ready. Click an empty square to cancel.`);
     if (G.thinking) return setStatus(`${bot.name} is thinking…${note}`);
     if (G.pos.side === G.playerColor) return setStatus((check ? 'You are in check!' : 'Your move.') + note, check ? 'alert' : '');
     setStatus(`${bot.name} to move.`);
@@ -1164,18 +1175,23 @@
     G.uci.push(G.pos.E.toUci(m));
     G.san.push(san);
     G.lastMove = { from, to };
+    const held = G.selected;
+    if (party.quiet) G.premoves = [];
+    hidePromo();
     G.selected = -1; G.targets = []; G.hint = null;
     const known = G.analysis[G.uci.length]; // already reviewed (stepping forward through a line)
     if (known && !known.failed) G.evalCp = sideAt(G.uci.length) === WHITE ? known.score : -known.score;
     const st = G.pos.status();
     G.over = st.over ? st : null;
     G.awaitNext = !!G.over; // the final position stays up until Next is pressed
+    if (G.over) { G.premoves = []; drag = null; }
     saveToHistory();
     if (G.over) recordMatchGame();
     sound(st.over ? 'end' : st.check ? 'check' : flags & C.F_CAP ? 'cap' : flags & C.F_CASTLE ? 'castle' : 'move');
     render(animate ? anim : null);
+    if (!G.over && !both() && !G.watch && held >= 0 && held !== from && canHold(withPremoves().board[held])) select(held); // picked up before the opponent moved
     requestReview();
-    if (!G.over) maybeBotMove();
+    if (!G.over) { maybeBotMove(); playPremove(); }
   }
 
   function maybeBotMove() {
@@ -1463,10 +1479,74 @@
   // ---------------- Selection, drag & drop, promotion ----------------
   // A mega piece can be picked up by any of its squares.
   function select(sq) {
-    G.selected = G.pos.E.bodyOf(G.pos.board, sq)[0];
-    G.legal = G.pos.legalMoves();
-    G.targets = [...new Set(G.legal.filter(m => C.moveFrom(m) === G.selected).map(C.moveTo))];
+    const { board: shown } = withPremoves();
+    G.selected = G.pos.E.bodyOf(shown, sq)[0];
+    G.targets = both() || (G.pos.side === G.playerColor && !G.premoves.length)
+      ? [...new Set(G.pos.legalMoves().filter(m => C.moveFrom(m) === G.selected).map(C.moveTo))] : premoveTargets(shown, G.selected);
     renderSquares();
+  }
+  const canHold = p => !!p && C.colorOf(p) === (both() ? G.pos.side : G.playerColor);
+
+  // Premoves: moves you set up while your opponent is thinking. The board shows them as if they had been played.
+  const premoving = () => !G.watch && !both() && G.started && !G.over && G.pos.side !== G.playerColor && (!online() || party.phase === 'on');
+  // The board after your premoves, and the squares they touch.
+  function withPremoves() {
+    const squares = new Set();
+    if (!G.premoves.length) return { board: G.pos.board, squares };
+    const { E, W, H } = G.pos, b = G.pos.board.slice();
+    for (const { from, to } of G.premoves) {
+      const p = b[from], t = C.typeOf(p), color = G.playerColor;
+      if (!p || C.colorOf(p) !== color) break; // it was taken
+      const big = C.isBig(t), off = E.bodyOf(b, from), on = big ? E.bigBody(to) : [to], parts = off.map(q => b[q]);
+      for (const q of off) b[q] = 0;
+      for (const q of on) if (b[q]) for (const s of E.bodyOf(b, q)) b[s] = 0;
+      on.forEach((q, i) => { b[q] = parts[i]; });
+      const last = on.filter(q => Math.floor(q / W) === (color === WHITE ? 0 : H - 1));
+      if ((t === PAWN || t === MEGA_PAWN) && last.length) { // premoves always promote to a queen
+        for (const q of on) b[q] = 0;
+        for (const q of last) b[q] = mkPiece(color, 5);
+      }
+      if (t === KING && Math.abs(to - from) === 2) { const [at, rook] = castledRook(G.pos, from, to); b[at] = b[rook]; b[rook] = 0; }
+      for (const q of [...off, ...on]) squares.add(q);
+    }
+    return { board: b, squares };
+  }
+  // Everywhere a piece could go once your opponent has moved. Whatever is in the way now may be gone by then, so nothing blocks it.
+  function premoveTargets(shown, sq) {
+    const color = G.playerColor, body = G.pos.E.bodyOf(shown, sq), found = new Set();
+    const look = (fill, keep) => {
+      const pos = Object.assign(Object.create(Object.getPrototypeOf(G.pos)), G.pos, { side: color, ep: -1, kingSq: [-1, -1], megas: true, riders: true, stack: [],
+        board: shown.map((p, q) => (body.includes(q) ? p : fill(p))) });
+      for (const m of pos.genMoves(false)) if (C.moveFrom(m) === sq && keep(C.moveFlags(m))) found.add(C.moveTo(m));
+    };
+    look(() => 0, f => !(f & C.F_CASTLE)); // on an empty board
+    look(() => mkPiece(color ^ 1, 2), f => f & C.F_CAP); // and capturing
+    if (C.typeOf(shown[sq]) === KING) look(p => (p && C.colorOf(p) === color ? p : 0), f => f & C.F_CASTLE);
+    return [...found];
+  }
+  function addPremove(from, to) {
+    G.premoves.push({ from, to });
+    G.selected = -1; G.targets = [];
+    render();
+    return true;
+  }
+  function clearPremoves() {
+    if (!G.premoves.length) return;
+    G.premoves = [];
+    G.selected = -1; G.targets = [];
+    render();
+  }
+  // Plays the next premove shortly after your opponent has moved, or drops them all if it isn't legal any more.
+  function playPremove() {
+    if (!G.premoves.length || G.pos.side !== G.playerColor) return;
+    const game = G.gameId, ply = G.uci.length;
+    setTimeout(() => {
+      if (!G.premoves.length || G.gameId !== game || G.uci.length !== ply || G.over) return;
+      if (online() && party.phase !== 'on') { clearPremoves(); return; }
+      const { from, to } = G.premoves.shift(), cands = G.pos.legalMoves().filter(m => C.moveFrom(m) === from && C.moveTo(m) === to);
+      if (cands.length) applyMove(cands.find(m => C.movePromo(m) === 5) || cands[0], false);
+      else { G.premoves = []; G.selected = -1; G.targets = []; render(); }
+    }, 200);
   }
   // The target at a point on the screen, or -1: the square there, or for a mega piece the nearest circle, if the point is in or close to it.
   function targetAt(x, y) {
@@ -1486,6 +1566,8 @@
   }
 
   function tryMove(from, to, animate = true) {
+    if (premoving()) return addPremove(from, to);
+    if (!playerTurn()) return false;
     const cands = G.pos.legalMoves().filter(m => C.moveFrom(m) === from && C.moveTo(m) === to);
     if (!cands.length) return false;
     if (cands.length > 1) { showPromo(cands, to); return true; }
@@ -1766,29 +1848,30 @@
   board.addEventListener('pointerdown', e => {
     if (G.edit) { editDown(e); return; }
     if (e.button !== 0 || !$('promo').hidden) return;
-    if (!playerTurn()) return;
+    if (!playerTurn() && !premoving()) return;
     const sq = sqFromPoint(e.clientX, e.clientY);
     if (sq < 0) return;
     const target = targetAt(e.clientX, e.clientY);
     if (target >= 0) { tryMove(G.selected, target); return; }
-    const p = G.pos.board[sq];
-    if (p && C.colorOf(p) === (both() ? G.pos.side : G.playerColor)) {
-      const wasSelected = G.selected === G.pos.E.bodyOf(G.pos.board, sq)[0];
+    const shown = withPremoves().board;
+    if (canHold(shown[sq])) {
+      const wasSelected = G.selected === G.pos.E.bodyOf(shown, sq)[0];
       select(sq);
       const el = pieceEls.get(sq);
       if (el) {
-        drag = { sq, el, wasSelected, moved: false, x0: e.clientX, y0: e.clientY, hover: -1 };
+        drag = { sq, el, wasSelected, moved: false, last: e, x0: e.clientX, y0: e.clientY, hover: -1 };
         board.setPointerCapture(e.pointerId);
       }
       e.preventDefault();
-    } else deselect();
+    } else if (G.selected >= 0) deselect();
+    else clearPremoves();
   });
 
   board.addEventListener('pointermove', e => {
     if (G.edit) { editMove(e); return; }
     if (!drag) return;
     if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4) return;
-    drag.moved = true;
+    drag.moved = true; drag.last = e;
     drag.el.classList.add('dragging');
     carry(drag.el, e);
     const sq = targetAt(e.clientX, e.clientY);
@@ -1816,12 +1899,12 @@
       if (tryMove(G.selected, sq, false)) return;
     }
     d.el.classList.remove('dragging');
-    placeEl(d.el, G.pos.E.bodyOf(G.pos.board, d.sq)[0]);
+    placeEl(d.el, G.pos.E.bodyOf(withPremoves().board, d.sq)[0]);
     if (!d.moved && d.wasSelected) deselect(); // second click on the same piece toggles it off
   }
   board.addEventListener('pointerup', e => endDrag(e, false));
   board.addEventListener('pointercancel', e => endDrag(e, true));
-  board.addEventListener('contextmenu', e => e.preventDefault());
+  board.addEventListener('contextmenu', e => { e.preventDefault(); if (!G.edit) clearPremoves(); });
 
   // ---------------- Controls ----------------
   function renderBotList() {
@@ -2092,7 +2175,7 @@
   });
   $('modalMenu').onclick = () => { if (online()) leaveParty(); goToMenu(); };
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { $('modal').hidden = true; $('themePop').hidden = true; if (!clip.job) closeClip(); closeBotMaker(); closeHistory(); $('matchModal').hidden = true; deselect(); }
+    if (e.key === 'Escape') { $('modal').hidden = true; $('themePop').hidden = true; if (!clip.job) closeClip(); closeBotMaker(); closeHistory(); $('matchModal').hidden = true; deselect(); clearPremoves(); }
     const typing = /^(TEXTAREA|INPUT|SELECT)$/.test((e.target && e.target.tagName) || '');
     if (both() && G.started && !typing && $('modal').hidden && $('clipModal').hidden && $('histModal').hidden) {
       const step = { ArrowLeft: G.uci.length - 1, ArrowRight: G.uci.length + 1, Home: 0, End: lineUci().length }[e.key];
@@ -2382,7 +2465,7 @@
   // Whoever opens the party hosts it: their app deals the colours and the board, and its record of the game counts
   // when the two differ. Everything the other app sends is checked before it is used.
   // Messages: hello (joining), state (the whole game, from the host), move, resign and again (a rematch).
-  const RULES = 3; // both apps need the same number: raise it whenever a piece starts to move differently
+  const RULES = 4; // both apps need the same number: raise it whenever a piece starts to move differently
   const NOBODY = { name: 'Your friend', initials: '?', color: '#4a4f86', opts: {} };
   const party = {
     phase: 'idle', // idle, opening, waiting, joining, on, or lost while the other player is trying to come back
