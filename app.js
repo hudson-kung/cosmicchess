@@ -237,25 +237,18 @@
     eachPieceStyle((S, c, id) => pieceGradient(id, S.stops[c])) + '</defs><style>' +
     eachPieceStyle((S, c, id) => S.style('.' + id, id, c)) + '</style></svg>');
   for (const shapes of [MODERN_SHAPES, CLASSIC_SHAPES]) { shapes[MEGA] = shapes[2]; shapes[MEGA_PAWN] = shapes[1]; } // mega pieces are the same, only bigger
-  // A piece from a set, with cracks over it if it is a mega piece that has been hit.
-  const CRACKS = ['M52 21L45 33L54 42L46 54L56 64L49 80', 'M54 42L63 47L66 56', 'M46 54L38 59L36 68', 'M45 33L38 38'];
-  const drawPiece = (set, type, c) => {
-    const whole = C.wholeType(type), cracks = whole === type ? '' : [[c === 'w' ? '#ffffff' : '#000000', 5.5], [c === 'w' ? '#1d1a1a' : '#f4f1ee', 2.6]].map(([color, width]) =>
-      `<path d="${CRACKS.join('')}" style="fill:none;stroke:${color};stroke-width:${width};stroke-linejoin:round;stroke-linecap:round"/>`).join('');
-    return PIECE_SETS[set].art(whole, c) + cracks;
-  };
   const pieceSvg = (type, color, set = G.pieces) => {
     const c = color === WHITE ? 'w' : 'b';
-    return `<svg class="pc pc-${c} pc-${set}-${c}" data-piece="${type} ${color}" viewBox="0 0 100 100" aria-hidden="true">${drawPiece(set, type, c)}</svg>`;
+    return `<svg class="pc pc-${c} pc-${set}-${c}" data-piece="${type} ${color}" viewBox="0 0 100 100" aria-hidden="true">${PIECE_SETS[set].art(type, c)}</svg>`;
   };
   // The same piece as a stand-alone picture, with its colours written in, for drawing on a video frame.
   const pieceImage = (type, color) => {
     const S = PIECE_SETS[G.pieces], c = color === WHITE ? 'w' : 'b';
     return '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 100 100"><defs>' + pieceGradient('g', S.stops[c]) +
-      `</defs><style>${S.style('svg', 'g', c)}</style>${drawPiece(G.pieces, type, c)}</svg>`;
+      `</defs><style>${S.style('svg', 'g', c)}</style>${S.art(type, c)}</svg>`;
   };
   const PIECE_NAME = ['', 'pawn', 'knight', 'bishop', 'rook', 'queen', 'king', 'amazon', 'knightrider', 'mega knight', '', '', '', 'mega pawn'];
-  const VALUE = [0, 1, 3, 3, 5, 9, 0, 12, 5, 12, 0, 0, 0, 4, 6, 2]; // the last two are a cracked mega knight and mega pawn
+  const VALUE = [0, 1, 3, 3, 5, 9, 0, 12, 5, 12, 0, 0, 0, 4];
   const BY_VALUE = [PAWN, 2, 3, MEGA_PAWN, RIDER, 4, 5, MEGA, AMAZON, KING]; // the order pieces are listed in
 
   const store = {
@@ -804,9 +797,8 @@
     const badgeSquares = new Map();
     for (const j of [G.uci.length - 2, G.uci.length - 1]) {
       if (j < 0 || !G.marks[j]) continue;
-      const { from, to } = uciSquares(G.uci[j]), stayed = G.pos.board[from], by = j === G.uci.length - 1 ? G.pos.side ^ 1 : G.pos.side;
-      if (stayed && C.colorOf(stayed) === by) badgeSquares.set(C.isBig(C.typeOf(stayed)) && !flipped() ? from - W + 1 : from, j); // it only cracked a mega piece
-      else badgeSquares.set(isMegaSan(G.san[j]) && !flipped() ? to - W + 1 : to, j); // top right on screen
+      const { to } = uciSquares(G.uci[j]);
+      badgeSquares.set(isMegaSan(G.san[j]) && !flipped() ? to - W + 1 : to, j); // top right on screen
     }
     const trail = j => (G.uci[j] ? moveSquares(G.uci[j], G.san[j]) : new Set());
     const lastMove = G.lastMove ? trail(G.uci.length - 1) : new Set(), prevMove = trail(G.uci.length - 2);
@@ -880,19 +872,6 @@
         placeEl(el, sq);
       }
     }
-    if (anim && anim.hit) lastHit = { hit: anim.hit, ply: G.uci.length, at: performance.now() };
-    if (lastHit && lastHit.ply === G.uci.length && performance.now() - lastHit.at < 420) showHit(lastHit.hit, performance.now() - lastHit.at); // goes on when the board is drawn again
-  }
-  let lastHit = null;
-  // A mega piece was cracked: the piece that did it runs into it and comes back, and the mega piece shakes.
-  function showHit({ from, to, hurt, dropped }, gone) {
-    const el = pieceEls.get(from), r = board.getBoundingClientRect(), size = r.width / G.pos.W;
-    if (!el) return;
-    const [x0, y0, x1, y1] = [from, to].flatMap(sq => { const d = toDisp(sq); return [d % G.pos.W, Math.floor(d / G.pos.W)]; });
-    const there = { transform: `translate(${(x1 - x0) * size}px, ${(y1 - y0) * size}px)` }, here = { transform: 'none' };
-    el.style.zIndex = 5;
-    el.animate(dropped ? [there, here] : [here, there, here], { duration: dropped ? 220 : 420, easing: 'ease-in-out' }).currentTime = gone;
-    for (const sq of hurt) pieceEls.get(sq).animate([0, 4, -4, 3, -2, 0].map(x => ({ transform: `translateX(${x * size / 50}px)` })), { duration: 260, delay: dropped ? 0 : 190 }).currentTime = gone;
   }
 
   function renderBars() {
@@ -931,7 +910,7 @@
 
   function countPieces(board) {
     const counts = [0, 1].map(() => new Array(PIECE_NAME.length).fill(0));
-    for (const p of board) if (p && !C.isPart(C.typeOf(p))) counts[C.colorOf(p)][C.wholeType(C.typeOf(p))]++; // a mega piece's other squares are not pieces of their own
+    for (const p of board) if (p && !C.isPart(C.typeOf(p))) counts[C.colorOf(p)][C.typeOf(p)]++; // a mega piece's other squares are not pieces of their own
     return counts;
   }
   let startCounts = { fen: '', counts: null }; // pieces on the board the game started from
@@ -1182,8 +1161,6 @@
       for (const side of [0, 1]) anim.set(to + front + side, from + front + side);
     }
     G.pos.makeMove(m);
-    if (flags & C.F_HIT) anim.clear();
-    if (flags & C.F_HIT) anim.hit = { from, to, dropped: !animate, hurt: [...G.pos.board.keys()].filter(sq => before[sq] && G.pos.board[sq] === mkPiece(C.colorOf(before[sq]), C.crackedType(C.typeOf(before[sq])))) };
     G.uci.push(G.pos.E.toUci(m));
     G.san.push(san);
     G.lastMove = { from, to };
@@ -1196,7 +1173,7 @@
     saveToHistory();
     if (G.over) recordMatchGame();
     sound(st.over ? 'end' : st.check ? 'check' : flags & C.F_CAP ? 'cap' : flags & C.F_CASTLE ? 'castle' : 'move');
-    render(animate || anim.hit ? anim : null);
+    render(animate ? anim : null);
     requestReview();
     if (!G.over) maybeBotMove();
   }
@@ -1371,7 +1348,7 @@
     const promo = (r[5] || '').toLowerCase();
     const cands = legal.filter(m => {
       const [from, to, turned] = C.uciParts(pos.E.toUci(m));
-      if (to !== r[4] || C.wholeType(C.typeOf(pos.board[C.moveFrom(m)])) !== type) return false;
+      if (to !== r[4] || C.typeOf(pos.board[C.moveFrom(m)]) !== type) return false;
       if ((r[2] && from[0] !== r[2]) || (r[3] && from.slice(1) !== r[3])) return false;
       return turned === promo || (!promo && turned === 'q'); // no piece named: a queen
     });
@@ -2405,7 +2382,7 @@
   // Whoever opens the party hosts it: their app deals the colours and the board, and its record of the game counts
   // when the two differ. Everything the other app sends is checked before it is used.
   // Messages: hello (joining), state (the whole game, from the host), move, resign and again (a rematch).
-  const RULES = 2; // both apps need the same number: raise it whenever a piece starts to move differently
+  const RULES = 3; // both apps need the same number: raise it whenever a piece starts to move differently
   const NOBODY = { name: 'Your friend', initials: '?', color: '#4a4f86', opts: {} };
   const party = {
     phase: 'idle', // idle, opening, waiting, joining, on, or lost while the other player is trying to come back
