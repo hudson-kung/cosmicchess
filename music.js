@@ -20,6 +20,9 @@ function CosmicMusicModule() {
     { id: 'mira', name: 'Voce Na Mira', note: 'Brazilian phonk', bpm: 104, first: 0, from: 18.46, seconds: 166.154, loop: 256, rms: 0.579 },
     { id: 'heavenly', name: 'Heavenly Jumpstyle', note: 'Jumpstyle', copyrighted: true, bpm: 130, first: 0.025, from: 14.79, seconds: 96.025, loop: 176, rms: 0.456 },
     { id: 'hymn', name: 'Hymn For The Weekend', note: 'Pop', copyrighted: true, bpm: 90, first: 0.187, from: 88.18, seconds: 234.854, loop: 220, rms: 0.347 },
+    { id: 'undress', name: 'Undress Rehearsal Hardtekk', note: 'Super slowed', bpm: 92.498, first: 0.012, from: 20.77, seconds: 103.798, loop: 128, rms: 0.51 },
+    // The file plays the same 192 beats over and over with uneven joins, so only the first time round is used.
+    { id: 'rebola', name: 'Montagem Rebola', note: 'Brazilian phonk', bpm: 135, first: 0.032, from: 16.03, seconds: 87.143, loop: 192, rms: 0.507 },
   ];
 
   const noise = seed => () => { seed = (seed * 16807) % 2147483647; return seed / 1073741823.5 - 1; };
