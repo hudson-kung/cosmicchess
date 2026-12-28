@@ -2490,7 +2490,7 @@
   // Whoever opens the party hosts it: their app deals the colours and the board, and its record of the game counts
   // when the two differ. Everything the other app sends is checked before it is used.
   // Messages: hello (joining), state (the whole game, from the host), move, resign and again (a rematch).
-  const RULES = 7; // both apps need the same number: raise it whenever a piece starts to move differently
+  const RULES = 8; // both apps need the same number: raise it whenever a piece starts to move differently
   const NOBODY = { name: 'Your friend', initials: '?', color: '#4a4f86', opts: {} };
   const party = {
     phase: 'idle', // idle, opening, waiting, joining, on, or lost while the other player is trying to come back

@@ -19,7 +19,8 @@ function CosmicChessModule(wide, high, shared) {
   // taken whole by a capture on any of their squares. The bottom left square holds the piece's code and gives its place in moves.
   // The others hold a part code, counted from there to the right and then up: 9 + 1 to 3 for a mega piece, 32 + 1 to 15 for a super one.
   // MEGA is the mega knight. It makes a knight's move at its own size: 4 squares one way and 2 to the side, over anything.
-  // Mega bishops, rooks and queens slide like the small ones, one square at a time, until they land on something. A mega king
+  // Mega bishops, rooks and queens slide like the small ones, one square at a time, until they land on something. Diagonally they
+  // can also go in steps of their own size, which takes them between two pieces that only touch at the corners. A mega king
   // slides at most 2 squares. It is a king like any other, in check when any of its squares is attacked, but it can't castle.
   // Mega and super pawns go their own length forward, or twice that when they still stand on the first two rows of their own size, and take diagonally,
   // their own length forward and to the side. With fewer rows left they go as far as those. On the last row they turn into a piece
@@ -330,10 +331,14 @@ function CosmicChessModule(wide, high, shared) {
       const t = typeOf(this.board[at]), n = SPAN[t], [d0, d1, far] = SLIDES[t], found = [], r = ROW[at], c = COL[at];
       for (let d = d0; d < d1; d++) {
         const [dr, dc] = DIRS[d];
-        for (let i = 1; i <= far && fits(r + dr * i, c + dc * i, n); i++) {
-          const to = at + (dr * W + dc) * i, way = this.inWay(at, to, n);
-          if (way < 2) found.push([to, way === 1]);
-          if (way) break;
+        let last = 0; // how far it got in steps of one
+        for (let step = 1; step <= (d < 4 ? 1 : n); step += n - 1) {
+          for (let i = step; i <= far && fits(r + dr * i, c + dc * i, n); i += step) {
+            const to = at + (dr * W + dc) * i, way = this.inWay(at, to, n);
+            if (way < 2 && (step === 1 || i > last)) found.push([to, way === 1]);
+            if (way < 2 && step === 1) last = i;
+            if (way) break;
+          }
         }
       }
       return found;
@@ -347,11 +352,13 @@ function CosmicChessModule(wide, high, shared) {
         const [dr, dc] = DIRS[d];
         if (dr ? (dr < 0 ? up < 1 : up > n - 2) : up < 0 || up >= n) continue; // the other way
         if (dc ? (dc > 0 ? over < 1 : over > n - 2) : over < 0 || over >= n) continue;
-        for (let i = 1; i <= far && fits(r + dr * i, c + dc * i, n); i++) {
-          const to = at + (dr * W + dc) * i, way = this.inWay(at, to, n);
-          if (way === 2) break;
-          if (covers(to, n, sq)) return true;
-          if (way) break;
+        for (let step = 1; step <= (d < 4 ? 1 : n); step += n - 1) {
+          for (let i = step; i <= far && fits(r + dr * i, c + dc * i, n); i += step) {
+            const to = at + (dr * W + dc) * i, way = this.inWay(at, to, n);
+            if (way === 2) break;
+            if (covers(to, n, sq)) return true;
+            if (way) break;
+          }
         }
       }
       return false;

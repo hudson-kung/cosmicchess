@@ -107,14 +107,16 @@ const CosmicClip = (() => {
       const n = spanOf(piece), slides = { 14: diagonal, 15: straight, 16: straight.concat(diagonal), 17: straight.concat(diagonal) }[type], self = bodyOf(board, at, W);
       const step = Math.min(n, color ? H - 1 - row : row - n + 1) * (color ? 1 : -1);
       for (const [dr, dc] of slides || (type === MEGA ? jumps.map(jump => jump.map(d => d * 2)) : step ? [[step, n], [step, -n]] : [])) {
-        const path = [at];
-        for (let i = 1; i <= (type === 17 ? 2 : slides ? Infinity : 1); i++) {
-          const r = row + dr * i, c = col + dc * i;
-          if (r < n - 1 || r >= H || c < 0 || c > W - n) break;
-          const body = bigBody(r * W + c, W, n), on = body.filter(s => board[s] && !self.includes(s));
-          if (!on.some(s => board[s] >> 6 === color)) found.push(...on.map(s => [...path, s]));
-          if (on.length) break;
-          path.push(...body);
+        for (const step of slides && dr && dc ? [1, n] : [1]) { // diagonally also in steps of its own size, between pieces that touch at the corners
+          const path = [at];
+          for (let i = step; i <= (type === 17 ? 2 : slides ? Infinity : 1); i += step) {
+            const r = row + dr * i, c = col + dc * i;
+            if (r < n - 1 || r >= H || c < 0 || c > W - n) break;
+            const body = bigBody(r * W + c, W, n), on = body.filter(s => board[s] && !self.includes(s));
+            if (!on.some(s => board[s] >> 6 === color)) found.push(...on.map(s => [...path, s]));
+            if (on.length) break;
+            path.push(...body);
+          }
         }
       }
     }
