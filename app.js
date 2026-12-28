@@ -1019,7 +1019,7 @@
       return setStatus(G.mode === 'watch' ? 'Pick two bots and press Start match.'
         : both() ? 'Press Start board to move for both sides.'
         : online() ? (party.phase === 'idle' ? 'Open a party, or join one with a code.' : 'Waiting for the other player.')
-        : puzzling() ? 'Pick a difficulty and press Start puzzles.'
+        : puzzling() ? 'Pick a difficulty and a game stage, then press Start puzzles.'
         : matching() ? (matchOn() ? 'Your next opponent is waiting.' : 'Pick how many games and press Find a match.') : 'Pick a bot and press New game.');
     }
     if (puzzling()) return setStatus(...puzzleStatus());
@@ -1516,17 +1516,26 @@
   // They come from puzzles.js. Each is a position where the side to move can force mate, and the moves that do it. Until
   // the last three, your moves are the only ones that mate in time. The defender always holds out as long as it can.
   const LEVELS = { easy: { name: 'Easy', range: 'Mate in 1 to 3' }, medium: { name: 'Medium', range: 'Mate in 4 or 5' }, hard: { name: 'Hard', range: 'Mate in 6 or 7' } };
+  // How far into a game the puzzle is, by the number of pieces on the board.
+  const STAGES = { early: { name: 'Early game', from: 23 }, mid: { name: 'Midgame', from: 13 }, end: { name: 'Endgame', from: 0 } };
+  const stageOf = fen => Object.keys(STAGES).find(k => fen.split(' ')[0].replace(/[^a-z]/gi, '').length >= STAGES[k].from);
   const puzzle = {
     level: Object.hasOwn(LEVELS, store.get('puzzleLevel', '')) ? store.get('puzzleLevel', '') : 'easy',
+    stage: Object.hasOwn(STAGES, store.get('puzzleStage', '')) ? store.get('puzzleStage', '') : 'mid',
     fen: '', line: [], mate: 0, wrong: 0, hints: 0, showing: false, note: null, // showing: the solution is being played
   };
   const puzzleStats = () => Object.assign({ easy: 0, medium: 0, hard: 0, streak: 0, best: 0 }, store.get('puzzleStats', {}));
-  // Picks a random puzzle of the chosen difficulty that hasn't come up yet. Once all have, they start again.
+  // Picks a random puzzle of the chosen difficulty and game stage that hasn't come up yet. Once all have, they start again.
   function nextPuzzle() {
     const list = CosmicPuzzles[puzzle.level], key = 'puzzleSeen.' + puzzle.level;
-    let seen = store.get(key, []);
-    if (seen.length >= list.length) seen = seen.slice(-1); // not the same one twice in a row
-    const was = new Set(seen), left = list.map((_, i) => i).filter(i => !was.has(i)), pick = left[Math.floor(Math.random() * left.length)];
+    const mine = list.map((_, i) => i).filter(i => stageOf(list[i]) === puzzle.stage);
+    let seen = store.get(key, []), left = mine.filter(i => !seen.includes(i));
+    if (!left.length) {
+      const last = seen.filter(i => mine.includes(i)).pop(); // not the same one twice in a row
+      seen = seen.filter(i => i === last || !mine.includes(i));
+      left = mine.filter(i => i !== last);
+    }
+    const pick = left[Math.floor(Math.random() * left.length)];
     store.set(key, [...seen, pick]);
     const [fen, line] = list[pick].split('|');
     Object.assign(puzzle, { fen: fen + ' 0 1', line: line.split(' '), wrong: 0, hints: 0, showing: false, note: null });
@@ -1648,6 +1657,12 @@
     if (!on) return;
     const all = Object.keys(LEVELS), at = all.indexOf(puzzle.level);
     $('puzzleMeter').dataset.level = puzzle.level;
+    document.querySelectorAll('#stageMeter button').forEach((b, i) => {
+      const now = Object.keys(STAGES).indexOf(puzzle.stage);
+      b.classList.toggle('fill', i <= now);
+      b.classList.toggle('active', i === now);
+      b.setAttribute('aria-pressed', i === now);
+    });
     document.querySelectorAll('#puzzleMeter button').forEach((b, i) => {
       b.classList.toggle('fill', i <= at);
       b.classList.toggle('active', i === at);
@@ -1656,7 +1671,7 @@
     $('puzzleStats').innerHTML = all.map(k => `<div><b>${stats[k]}</b>${LEVELS[k].name}</div>`).join('') + `<div><b>${stats.best}</b>Best streak</div>`;
     if (!G.started) return;
     const found = Math.ceil(G.uci.length / 2);
-    bar.innerHTML = `<b><span class="level ${puzzle.level}">${LEVELS[puzzle.level].name}</span> Mate in ${puzzle.mate}<span class="streak" title="Puzzles in a row without a mistake or a hint">🔥 ${stats.streak}</span></b>` +
+    bar.innerHTML = `<b><span class="level ${puzzle.level}">${LEVELS[puzzle.level].name}</span><span class="level stage">${STAGES[puzzle.stage].name}</span> Mate in ${puzzle.mate}<span class="streak" title="Puzzles in a row without a mistake or a hint">🔥 ${stats.streak}</span></b>` +
       `<div class="dots">${Array.from({ length: puzzle.mate }, (_, i) => `<i class="${i < found ? (puzzle.showing ? 'drew' : 'won') : i === found ? 'now' : ''}">${i + 1}</i>`).join('')}</div>`;
   }
 
@@ -2308,6 +2323,9 @@
   $('solveBtn').onclick = showSolution;
   document.querySelectorAll('#puzzleMeter button').forEach(b => {
     b.onclick = () => { puzzle.level = b.dataset.level; store.set('puzzleLevel', puzzle.level); renderPuzzles(); };
+  });
+  document.querySelectorAll('#stageMeter button').forEach(b => {
+    b.onclick = () => { puzzle.stage = b.dataset.stage; store.set('puzzleStage', puzzle.stage); renderPuzzles(); };
   });
 
   function renderColorSeg() {

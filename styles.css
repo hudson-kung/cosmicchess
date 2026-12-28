@@ -380,6 +380,7 @@ button.small { padding: 6px 10px; font-size: 13px; }
 .meter { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; --level: #38b27b; }
 .meter[data-level=medium] { --level: #f0b43c; }
 .meter[data-level=hard] { --level: #e5533d; }
+#stageMeter { margin-bottom: 14px; --level: #a99bff; }
 .meter button { display: grid; gap: 3px; margin: 0; padding: 0 2px 6px; border: 0; background: none; font-size: 14px; font-weight: 700; color: var(--muted); }
 .meter button:hover:not(:disabled) { background: none; color: var(--text); }
 .meter i { height: 16px; margin-bottom: 5px; background: rgba(255, 255, 255, 0.09); transition: background 0.2s; }
@@ -394,6 +395,7 @@ button.small { padding: 6px 10px; font-size: 13px; }
 #puzzleBar .level { margin-right: 6px; padding: 2px 8px; border-radius: 7px; font-size: 12px; color: #14152b; background: #38b27b; }
 #puzzleBar .level.medium { background: #f0b43c; }
 #puzzleBar .level.hard { background: #e5533d; color: #fff; }
+#puzzleBar .level.stage { background: #a99bff; }
 #puzzleBar .streak { float: right; }
 .puzzling .eval-bar { visibility: hidden; }
 .actions.done { grid-template-columns: repeat(2, 1fr); }
