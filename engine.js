@@ -19,6 +19,7 @@ function CosmicChessModule(wide, high, shared) {
   // taken whole by a capture on any of their squares. The bottom left square holds the piece's code and gives its place in moves.
   // The others hold a part code, counted from there to the right and then up: 9 + 1 to 3 for a mega piece, 32 + 1 to 15 for a super one.
   // MEGA is the mega knight. It makes a knight's move at its own size: 4 squares one way and 2 to the side, over anything.
+  // On a board of 8 rows or columns or fewer that hardly ever fits, so there it can also make a small knight's move, 2 and 1, with its whole body.
   // Mega bishops, rooks and queens slide like the small ones, one square at a time, until they land on something. Diagonally they
   // can also go in steps of their own size, which takes them between two pieces that only touch at the corners. A mega king
   // slides at most 2 squares. It is a king like any other, in check when any of its squares is attacked, but it can't castle.
@@ -95,7 +96,7 @@ function CosmicChessModule(wide, high, shared) {
     RIDER_RAYS[sq] = KN_OFF.map(line);
   }
 
-  const BIG_OFF = KN_OFF.map(offset => offset.map(d => d * 2));
+  const BIG_OFF = [...KN_OFF.map(offset => offset.map(d => d * 2)), ...(Math.min(W, H) <= 8 ? KN_OFF : [])];
   const fits = (r, c, n = 2) => r >= n - 1 && r < H && c >= 0 && c <= W - n; // is there room for a piece `n` wide?
   for (let sq = 0; sq < N; sq++) {
     const r = ROW[sq], c = COL[sq];
