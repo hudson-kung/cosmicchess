@@ -15,21 +15,28 @@ function CosmicChessModule(wide, high, shared) {
   const PAWN = 1, KNIGHT = 2, BISHOP = 3, ROOK = 4, QUEEN = 5, KING = 6;
   const AMAZON = 7; // moves like a queen and like a knight
   const RIDER = 8; // the knightrider: makes a knight's jump again and again in one direction, until something is in the way
-  // The mega knight stands on 2 by 2 squares and jumps all at once: 12 squares one way and 4 to the side, never less.
-  // So it can't move at all unless the board is at least 14 squares long and 6 wide, or the other way round.
-  // It jumps over anything in between. It takes everything it lands on,
-  // and it is taken whole by a capture on any of its squares. Each of its squares holds its own code: MEGA for the bottom
-  // left one, which gives the piece its place in moves, then bottom right, top left and top right.
-  const MEGA = 9;
-  const F_CAP = 1, F_EP = 2, F_CASTLE = 4, F_DOUBLE = 8, F_BIG = 16; // F_BIG: a mega knight moves or is taken
+  // Mega pieces stand on 2 by 2 squares, move all at once and take everything they land on. It takes two captures to get rid
+  // of one, on any of its squares. The first only cracks it: whoever took it stays where it was, and so does the mega piece.
+  // (A mega piece that lands on others besides a mega piece it cracks does take those, and then jumps back.)
+  // The bottom left square holds the piece's code and gives its place in moves. The others hold 10, 11 and 12: bottom right, top left, top right.
+  // MEGA is the mega knight. It jumps 12 squares one way and 4 to the side, over anything, and never less. So it can't move
+  // at all unless the board is at least 14 squares long and 6 wide, or the other way round.
+  // MEGA_PAWN goes 2 squares forward, or 4 when it still stands on its second row, and takes diagonally, 2 forward and
+  // 2 to the side. With one row left it goes 1 forward instead. On the last row it turns into two pieces, one on each square there.
+  const MEGA = 9, MEGA_PAWN = 13, CRACKED = 14, CRACKED_PAWN = 15;
+  const isBig = t => t >= MEGA;
+  const isPart = t => t > MEGA && t < MEGA_PAWN; // one of the squares that only belongs to a mega piece
+  const crackedType = t => (t === MEGA ? CRACKED : t === MEGA_PAWN ? CRACKED_PAWN : 0); // 0 if it can't take another hit
+  const wholeType = t => (t === CRACKED ? MEGA : t === CRACKED_PAWN ? MEGA_PAWN : t); // the piece it is, cracked or not
+  const F_CAP = 1, F_EP = 2, F_CASTLE = 4, F_DOUBLE = 8, F_BIG = 16; // F_BIG: a mega piece moves or is taken
+  const F_HIT = 32; // a mega piece is cracked, so the piece that moves goes back to where it was
   const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
-  const PIECE_CHARS = ' pnbrqkahmmmm';
+  const PIECE_CHARS = ' pnbrqkahmmmmgxy';
   const FILES = 'abcdefghijklmnopqrstuvwxyz';
 
   const mkPiece = (color, type) => (color << 4) | type;
   const colorOf = p => p >> 4;
   const typeOf = p => p & 15;
-  const capture = victim => (typeOf(victim) >= MEGA ? F_CAP | F_BIG : F_CAP);
 
   const moveFrom = m => m & 1023;
   const moveTo = m => (m >> 10) & 1023;
@@ -46,12 +53,14 @@ function CosmicChessModule(wide, high, shared) {
     const c = n.charCodeAt(0) - 97, r = H - parseInt(n.slice(1), 10);
     return r >= 0 && r < H && c >= 0 && c < W ? r * W + c : -1;
   };
-  // The squares of a mega knight whose bottom left square is `sq`, and of whatever stands on `sq` (its own place first).
+  // The squares of a mega piece whose bottom left square is `sq`, and of whatever stands on `sq` (its own place first).
   const bigBody = sq => [sq, sq + 1, sq - W, sq - W + 1];
   const bodyOf = (board, sq) => {
-    const part = typeOf(board[sq]) - MEGA;
-    return part < 0 ? [sq] : bigBody(sq - (part & 1) + (part >> 1) * W);
+    const t = typeOf(board[sq]), part = isPart(t) ? t - MEGA : 0;
+    return isBig(t) ? bigBody(sq - (part & 1) + (part >> 1) * W) : [sq];
   };
+  // The flags of a capture of whatever stands on `sq`, by a piece on one square.
+  const capture = (board, sq) => (!isBig(typeOf(board[sq])) ? F_CAP : crackedType(typeOf(board[bodyOf(board, sq)[0]])) ? F_CAP | F_BIG | F_HIT : F_CAP | F_BIG);
   // 'a10b11q' -> ['a10', 'b11', 'q']
   const uciParts = uci => /^([a-z]\d+)([a-z]\d+)([a-z]?)$/.exec(uci).slice(1);
 
@@ -85,6 +94,30 @@ function CosmicChessModule(wide, high, shared) {
     BIG_FROM[sq] = [];
     for (const [lr, lc] of [[r, c], [r, c - 1], [r + 1, c], [r + 1, c - 1]]) {
       if (fits(lr, lc)) for (const [dr, dc] of BIG_OFF) if (fits(lr - dr, lc - dc)) BIG_FROM[sq].push([lr * W + lc, (lr - dr) * W + lc - dc]);
+    }
+  }
+
+  // Mega pawns, for each colour and bottom left square: STEPS holds [where it lands, squares that must be empty], nearest first,
+  // TAKES where it lands when it captures, and TAKES_ON[sq] [where it lands, where from] for landing on a square. ROOM: rows left to go.
+  const PAWN_STEPS = [[], []], PAWN_TAKES = [[], []], PAWN_TAKES_ON = [[], []], PAWN_ROOM = [[], []];
+  for (const color of [WHITE, BLACK]) {
+    for (let sq = 0; sq < N; sq++) { PAWN_STEPS[color].push([]); PAWN_TAKES[color].push([]); PAWN_TAKES_ON[color].push([]); PAWN_ROOM[color].push(0); }
+    for (let sq = 0; sq < N; sq++) {
+      const r = ROW[sq], c = COL[sq], dir = color === WHITE ? -1 : 1, room = color === WHITE ? r - 1 : H - 1 - r;
+      if (!fits(r, c) || !room) continue;
+      PAWN_ROOM[color][sq] = room;
+      const front = color === WHITE ? r - 1 : r, step = Math.min(2, room), first = color === WHITE ? r >= H - 2 : r <= 2;
+      for (const far of first && room > 4 ? [step, 4] : [step]) {
+        const path = [];
+        for (let i = 1; i <= far; i++) path.push((front + dir * i) * W + c, (front + dir * i) * W + c + 1);
+        PAWN_STEPS[color][sq].push([sq + dir * far * W, path]);
+      }
+      for (const dc of [-2, 2]) {
+        if (!fits(r + dir * step, c + dc)) continue;
+        const to = (r + dir * step) * W + c + dc;
+        PAWN_TAKES[color][sq].push(to);
+        for (const q of bigBody(to)) PAWN_TAKES_ON[color][q].push([to, sq]);
+      }
     }
   }
 
@@ -138,16 +171,16 @@ function CosmicChessModule(wide, high, shared) {
         if (t <= 0) throw new Error('Bad FEN: ' + fen);
         b[sq++] = mkPiece(x === lower ? BLACK : WHITE, t);
       }
-      // A mega knight is four letters. Reading from the top left, the first one left over is always the top left of the next.
+      // A mega piece is four letters. Reading from the top left, the first one left over is always the top left of the next.
       const big = [];
-      b.forEach((p, i) => { if (typeOf(p) === MEGA) big.push(i); });
+      b.forEach((p, i) => { if (isBig(typeOf(p))) big.push(i); });
       this.megas = big.length > 0;
       const left = new Set(big);
       for (const i of big) {
         if (!left.has(i)) continue;
-        const color = colorOf(b[i]), body = COL[i] < W - 1 && ROW[i] < H - 1 ? bigBody(i + W) : [];
-        if (!body.length || !body.every(q => left.has(q) && colorOf(b[q]) === color)) throw new Error('Bad FEN: ' + fen);
-        body.forEach((q, part) => { left.delete(q); b[q] = mkPiece(color, MEGA + part); });
+        const piece = b[i], body = COL[i] < W - 1 && ROW[i] < H - 1 ? bigBody(i + W) : [];
+        if (!body.length || !body.every(q => left.has(q) && b[q] === piece)) throw new Error('Bad FEN: ' + fen);
+        body.forEach((q, part) => { left.delete(q); b[q] = part ? mkPiece(colorOf(piece), MEGA + part) : piece; });
       }
       this.board = b;
       this.W = W; this.H = H;
@@ -210,7 +243,7 @@ function CosmicChessModule(wide, high, shared) {
           const p = this.board[r * W + c];
           if (!p) { empty++; continue; }
           if (empty) { s += empty; empty = 0; }
-          const ch = PIECE_CHARS[typeOf(p)];
+          const ch = PIECE_CHARS[typeOf(isPart(typeOf(p)) ? this.board[bodyOf(this.board, r * W + c)[0]] : p)];
           s += colorOf(p) === WHITE ? ch.toUpperCase() : ch;
         }
         if (empty) s += empty;
@@ -247,8 +280,15 @@ function CosmicChessModule(wide, high, shared) {
         }
       }
       if (this.megas) {
-        const mega = mkPiece(by, MEGA), jumps = BIG_FROM[sq];
-        for (let i = 0; i < jumps.length; i++) if (b[jumps[i][1]] === mega && !this.ownIn(jumps[i][0], by)) return true;
+        const mega = mkPiece(by, MEGA), jumps = BIG_FROM[sq], pawn = mkPiece(by, MEGA_PAWN), takes = PAWN_TAKES_ON[by][sq];
+        for (let i = 0; i < jumps.length; i++) {
+          const p = b[jumps[i][1]];
+          if ((p === mega || p === mkPiece(by, CRACKED)) && !this.ownIn(jumps[i][0], by)) return true;
+        }
+        for (let i = 0; i < takes.length; i++) {
+          const p = b[takes[i][1]];
+          if ((p === pawn || p === mkPiece(by, CRACKED_PAWN)) && !this.ownIn(takes[i][0], by)) return true;
+        }
       }
       const kg = mkPiece(by, KING);
       const gt = KING_T[sq];
@@ -268,7 +308,7 @@ function CosmicChessModule(wide, high, shared) {
       return false;
     }
 
-    // Does `side` have a piece in the 2 by 2 squares with this bottom left one? Then its mega knight can't land there.
+    // Does `side` have a piece in the 2 by 2 squares with this bottom left one? Then its mega pieces can't land there.
     ownIn(sq, side) {
       const b = this.board, own = p => p && colorOf(p) === side;
       return own(b[sq]) || own(b[sq + 1]) || own(b[sq - W]) || own(b[sq - W + 1]);
@@ -315,25 +355,29 @@ function CosmicChessModule(wide, high, shared) {
       this.hlo = lo; this.hhi = hi;
     }
 
-    // A move with a mega knight in it: one that jumps, or one that is taken. `gone` lists every square it empties.
+    // A move with a mega piece in it: one that moves, or one that is cracked or taken. `was` lists every square it changes, as it was.
     makeBig(m) {
       const from = moveFrom(m), to = moveTo(m), promo = movePromo(m), b = this.board, us = this.side, them = us ^ 1;
-      const piece = b[from], big = typeOf(piece) === MEGA, gone = [];
-      this.stack.push({ m, gone, castling: this.castling, ep: this.ep, halfmove: this.halfmove, hlo: this.hlo, hhi: this.hhi, k0: this.kingSq[0], k1: this.kingSq[1] });
-      for (const s of big ? bigBody(to) : [to]) {
-        if (b[s]) for (const q of bodyOf(b, s)) gone.push([q, b[q]]);
-        for (const [q] of gone) b[q] = 0;
+      const piece = b[from], big = isBig(typeOf(piece)), was = [], hit = !!(moveFlags(m) & F_HIT);
+      this.stack.push({ m, was, castling: this.castling, ep: this.ep, halfmove: this.halfmove, hlo: this.hlo, hhi: this.hhi, k0: this.kingSq[0], k1: this.kingSq[1] });
+      const set = (q, p) => { was.push([q, b[q]]); b[q] = p; };
+      const struck = new Set((big ? bigBody(to) : [to]).filter(q => b[q] && colorOf(b[q]) === them).map(q => bodyOf(b, q)[0]));
+      for (const s of struck) {
+        const p = b[s], left = crackedType(typeOf(p));
+        if (typeOf(p) === KING) this.kingSq[them] = -2; // a spare king was taken: look again below
+        if (left) set(s, mkPiece(them, left)); else for (const q of bodyOf(b, s)) set(q, 0);
       }
-      if (big) {
-        for (const q of bigBody(from)) b[q] = 0;
-        bigBody(to).forEach((q, part) => { b[q] = piece + part; });
-      } else { b[from] = 0; b[to] = promo ? mkPiece(us, promo) : piece; }
-      if (this.kingSq[us] === from) this.kingSq[us] = to;
-      if (gone.some(([, p]) => typeOf(p) === KING)) this.kingSq[them] = this.findKing(them);
-      this.castling &= CASTLE_MASK[from] & CASTLE_MASK[to];
-      for (const [q] of gone) this.castling &= CASTLE_MASK[q];
+      if (!hit) {
+        for (const q of big ? bigBody(from) : [from]) set(q, 0);
+        const land = big ? bigBody(to) : [to];
+        if (promo) for (const q of big ? (us === WHITE ? land.slice(2) : land.slice(0, 2)) : land) set(q, mkPiece(us, promo));
+        else land.forEach((q, part) => set(q, part ? mkPiece(us, MEGA + part) : piece));
+        if (this.kingSq[us] === from) this.kingSq[us] = to;
+      }
+      if (this.kingSq[them] === -2) this.kingSq[them] = this.findKing(them);
+      for (const [q] of was) this.castling &= CASTLE_MASK[q];
       this.ep = -1;
-      this.halfmove = typeOf(piece) === PAWN || gone.length ? 0 : this.halfmove + 1;
+      this.halfmove = typeOf(piece) === PAWN || wholeType(typeOf(piece)) === MEGA_PAWN || struck.size ? 0 : this.halfmove + 1;
       if (us === BLACK) this.fullmove++;
       this.side = them;
       this.computeHash();
@@ -346,13 +390,8 @@ function CosmicChessModule(wide, high, shared) {
       this.side ^= 1;
       const us = this.side, b = this.board;
       const orig = promo ? mkPiece(us, PAWN) : b[to];
-      if (u.gone) {
-        if (typeOf(orig) === MEGA) {
-          for (const q of bigBody(to)) b[q] = 0;
-          bigBody(from).forEach((q, part) => { b[q] = orig + part; });
-        } else { b[to] = 0; b[from] = orig; }
-        for (const [q, p] of u.gone) b[q] = p;
-      } else {
+      if (u.was) for (let i = u.was.length - 1; i >= 0; i--) b[u.was[i][0]] = u.was[i][1];
+      else {
         b[from] = orig;
         if (flags & F_EP) { b[to] = 0; b[to + (us === WHITE ? W : -W)] = u.captured; }
         else b[to] = u.captured;
@@ -411,8 +450,9 @@ function CosmicChessModule(wide, high, shared) {
             if (cc < 0 || cc >= W) continue;
             const t2 = to + dc, tp = b[t2];
             if (tp && colorOf(tp) === them) {
-              if (r === promoRow) addPromos(sq, t2, capture(tp), false);
-              else moves.push(encode(sq, t2, 0, capture(tp)));
+              const flags = capture(b, t2);
+              if (r === promoRow && !(flags & F_HIT)) addPromos(sq, t2, flags, false);
+              else moves.push(encode(sq, t2, 0, flags));
             } else if (t2 === this.ep) moves.push(encode(sq, t2, 0, F_CAP | F_EP));
           }
         } else if (t === KNIGHT || t === KING) {
@@ -420,14 +460,20 @@ function CosmicChessModule(wide, high, shared) {
           for (let i = 0; i < tg.length; i++) {
             const to = tg[i], tp = b[to];
             if (!tp) { if (!capturesOnly) moves.push(encode(sq, to, 0, 0)); }
-            else if (colorOf(tp) === them) moves.push(encode(sq, to, 0, capture(tp)));
+            else if (colorOf(tp) === them) moves.push(encode(sq, to, 0, capture(b, to)));
           }
           if (t === KING && !capturesOnly) this.genCastles(sq, moves);
-        } else if (t >= MEGA) {
-          for (const to of t === MEGA ? BIG_JUMPS[sq] : []) { // its other squares don't move by themselves
+        } else if (isPart(t)) { // moves along with the rest of its piece
+        } else if (isBig(t)) {
+          const pawn = wholeType(t) === MEGA_PAWN, go = (to, flags) => {
+            if (pawn && !(flags & F_HIT) && !PAWN_ROOM[us][to]) addPromos(sq, to, flags, capturesOnly && !(flags & F_CAP));
+            else if (!capturesOnly || flags & F_CAP) moves.push(encode(sq, to, 0, flags));
+          };
+          for (const [to, path] of pawn ? PAWN_STEPS[us][sq] : []) if (path.every(q => !b[q])) go(to, F_BIG);
+          for (const to of pawn ? PAWN_TAKES[us][sq] : BIG_JUMPS[sq]) {
             if (this.ownIn(to, us)) continue;
-            if (this.ownIn(to, them)) moves.push(encode(sq, to, 0, F_CAP | F_BIG));
-            else if (!capturesOnly) moves.push(encode(sq, to, 0, F_BIG));
+            if (this.ownIn(to, them)) go(to, F_CAP | F_BIG | (bigBody(to).some(q => b[q] && capture(b, q) & F_HIT) ? F_HIT : 0));
+            else if (!pawn) go(to, F_BIG);
           }
         } else {
           if (t === AMAZON) {
@@ -435,7 +481,7 @@ function CosmicChessModule(wide, high, shared) {
             for (let i = 0; i < tg.length; i++) {
               const to = tg[i], tp = b[to];
               if (!tp) { if (!capturesOnly) moves.push(encode(sq, to, 0, 0)); }
-              else if (colorOf(tp) === them) moves.push(encode(sq, to, 0, capture(tp)));
+              else if (colorOf(tp) === them) moves.push(encode(sq, to, 0, capture(b, to)));
             }
           }
           const rays = t === RIDER ? RIDER_RAYS[sq] : RAYS[sq], d0 = t === BISHOP ? 4 : 0, d1 = t === ROOK ? 4 : 8;
@@ -444,7 +490,7 @@ function CosmicChessModule(wide, high, shared) {
             for (let i = 0; i < ray.length; i++) {
               const to = ray[i], tp = b[to];
               if (!tp) { if (!capturesOnly) moves.push(encode(sq, to, 0, 0)); continue; }
-              if (colorOf(tp) === them) moves.push(encode(sq, to, 0, capture(tp)));
+              if (colorOf(tp) === them) moves.push(encode(sq, to, 0, capture(b, to)));
               break;
             }
           }
@@ -493,7 +539,7 @@ function CosmicChessModule(wide, high, shared) {
       const b = this.board;
       for (let sq = 0; sq < N; sq++) {
         const p = b[sq];
-        if (p && colorOf(p) === side) { const t = typeOf(p); if (t !== PAWN && t !== KING && (t < MEGA || BIG_JUMPS[sq].length)) return true; }
+        if (p && colorOf(p) === side) { const t = typeOf(p); if (t !== PAWN && t !== KING && (t < MEGA || (wholeType(t) === MEGA && BIG_JUMPS[sq].length))) return true; }
       }
       return false;
     }
@@ -533,15 +579,15 @@ function CosmicChessModule(wide, high, shared) {
     san(m, legal) {
       legal = legal || this.legalMoves();
       const from = moveFrom(m), to = moveTo(m), promo = movePromo(m), flags = moveFlags(m);
-      const t = typeOf(this.board[from]);
+      const t = wholeType(typeOf(this.board[from]));
       let s;
       if (flags & F_CASTLE) s = to > from ? 'O-O' : 'O-O-O';
       else if (t === PAWN) {
         s = (flags & F_CAP ? FILES[COL[from]] + 'x' : '') + sqName(to);
         if (promo) s += '=' + 'NBRQ'[promo - 2];
       } else {
-        s = ' PNBRQKAHM'[t];
-        const others = legal.filter(o => o !== m && moveTo(o) === to && moveFrom(o) !== from && typeOf(this.board[moveFrom(o)]) === t);
+        s = ' PNBRQKAHM   G'[t];
+        const others = legal.filter(o => o !== m && moveTo(o) === to && moveFrom(o) !== from && wholeType(typeOf(this.board[moveFrom(o)])) === t);
         if (others.length) {
           const sameFile = others.some(o => COL[moveFrom(o)] === COL[from]);
           const sameRank = others.some(o => ROW[moveFrom(o)] === ROW[from]);
@@ -551,6 +597,7 @@ function CosmicChessModule(wide, high, shared) {
         }
         if (flags & F_CAP) s += 'x';
         s += sqName(to);
+        if (promo) s += '=' + 'NBRQ'[promo - 2]; // a mega pawn
       }
       this.makeMove(m);
       if (this.inCheck()) s += this.legalMoves().length ? '+' : '#';
@@ -578,16 +625,18 @@ function CosmicChessModule(wide, high, shared) {
   }
 
   // ---- Evaluation ----
-  // The three other squares of a mega knight count for nothing, so adding up a board counts each one once.
+  // The three other squares of a mega piece count for nothing, so adding up a board counts each one once. A cracked one is worth half.
   // VAL: plain piece values, used for move ordering and by the app (sacrifice detection).
-  const VAL = [0, 100, 320, 330, 500, 900, 0, 1300, 500, 1200, 0, 0, 0];
+  const VAL = [0, 100, 320, 330, 500, 900, 0, 1300, 500, 1200, 0, 0, 0, 400, 600, 200];
   const SPARE_KING = 400; // worth of a king that can be captured
-  const VICTIM = [0, 100, 320, 330, 500, 900, SPARE_KING, 1300, 500, 1200, 0, 0, 0];
-  const SEE_VAL = [0, 100, 320, 330, 500, 900, 20000, 1300, 500, 1200, 0, 0, 0];
+  const VICTIM = [0, 100, 320, 330, 500, 900, SPARE_KING, 1300, 500, 1200, 0, 0, 0, 400, 600, 200];
+  const SEE_VAL = [0, 100, 320, 330, 500, 900, 20000, 1300, 500, 1200, 0, 0, 0, 400, 600, 200];
   // Separate middlegame / endgame values; the score blends them by how much material is left.
-  const MG_VAL = [0, 82, 337, 365, 477, 1025, 0, 1420, 490, 1200];
-  const EG_VAL = [0, 94, 281, 297, 512, 936, 0, 1290, 480, 1200];
-  const PHASE = [0, 0, 1, 1, 2, 4, 0, 5, 2, 3];
+  const MG_VAL = [0, 82, 337, 365, 477, 1025, 0, 1420, 490, 1200, 0, 0, 0, 360, 600, 180];
+  const EG_VAL = [0, 94, 281, 297, 512, 936, 0, 1290, 480, 1200, 0, 0, 0, 420, 600, 210];
+  const PHASE = [0, 0, 1, 1, 2, 4, 0, 5, 2, 3, 0, 0, 0, 1, 3, 1];
+  // A mega pawn's bonus by how many steps it is from the last row, where it becomes two queens.
+  const MEGA_RUN_MG = [0, 170, 70, 25], MEGA_RUN_EG = [0, 330, 150, 60];
   const PST = [null,
     [0, 0, 0, 0, 0, 0, 0, 0, 50, 50, 50, 50, 50, 50, 50, 50, 10, 10, 20, 30, 30, 20, 10, 10, 5, 5, 10, 25, 25, 10, 5, 5,
       0, 0, 0, 20, 20, 0, 0, 0, 5, -5, -10, 0, 0, -10, -5, 5, 5, 10, 10, -20, -20, 10, 10, 5, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -670,7 +719,7 @@ function CosmicChessModule(wide, high, shared) {
       const p = b[sq];
       if (!p) continue;
       const t = typeOf(p), col = colorOf(p);
-      if (t > MEGA) continue;
+      if (isPart(t)) continue;
       if (t === KING) { if (pos.kingSq[col] < 0) mat[col] += SPARE_KING; continue; }
       phase += PHASE[t];
       mat[col] += VAL[t];
@@ -747,8 +796,9 @@ function CosmicChessModule(wide, high, shared) {
           }
         }
       } else if (t >= MEGA) {
-        if (t > MEGA) continue;
-        const enemyPA = col === WHITE ? pa1 : pa0, ekz = kingZone[col ^ 1], jumps = BIG_JUMPS[sq];
+        if (isPart(t)) continue;
+        const pawn = wholeType(t) === MEGA_PAWN;
+        const enemyPA = col === WHITE ? pa1 : pa0, ekz = kingZone[col ^ 1], jumps = pawn ? PAWN_TAKES[col][sq] : BIG_JUMPS[sq];
         let mob = 0, hits = 0, place = 0;
         for (const q of bigBody(sq)) place += (3 - centerDist8[q]) * 2;
         for (let i = 0; i < jumps.length; i++) {
@@ -757,8 +807,13 @@ function CosmicChessModule(wide, high, shared) {
           if (enemyPA[to] !== stamp && enemyPA[to + 1] !== stamp && enemyPA[to - W] !== stamp && enemyPA[to - W + 1] !== stamp) mob++;
           hits += (ekz[to] === stamp) + (ekz[to + 1] === stamp) + (ekz[to - W] === stamp) + (ekz[to - W + 1] === stamp);
         }
-        mg += sign * (MG_VAL[MEGA] + place + 3 * (mob - 3));
-        eg += sign * (EG_VAL[MEGA] + place + 3 * (mob - 3));
+        if (pawn) {
+          const room = PAWN_ROOM[col][sq], steps = Math.min(4, (room + 1) >> 1), free = room && PAWN_STEPS[col][sq][0][1].every(q => !b[q]), part = t === MEGA_PAWN ? 1 : 0.6;
+          mg += sign * (((steps && (MEGA_RUN_MG[steps] || 0) * part * (free ? 1 : 0.5)) | 0) - (free ? 0 : 20));
+          eg += sign * (((steps && (MEGA_RUN_EG[steps] || 0) * part * (free ? 1 : 0.5)) | 0) - (free ? 0 : 20));
+        }
+        mg += sign * (MG_VAL[t] + place + 3 * (mob - (pawn ? 1 : 3)));
+        eg += sign * (EG_VAL[t] + place + 3 * (mob - (pawn ? 1 : 3)));
         if (hits) { att[col] += Math.min(hits, 6) * 2; attackers[col]++; }
       } else {
         mg += sign * (MG_VAL[t] + PST[t][idx]);
@@ -857,20 +912,23 @@ function CosmicChessModule(wide, high, shared) {
     return best;
   }
   const seeVal = (pos, p) => (typeOf(p) === KING && pos.kingSq[colorOf(p)] < 0 ? SPARE_KING : SEE_VAL[typeOf(p)]);
-  // What a move takes, by the given piece values. A mega knight can take several pieces at once.
+  // What a move takes, by the given piece values. A mega piece can take several pieces at once, and one that is cracked loses half its worth.
   function taken(pos, m, worth) {
     const b = pos.board, to = moveTo(m), flags = moveFlags(m);
     if (!(flags & F_BIG)) return worth[flags & F_EP ? PAWN : typeOf(b[to])];
-    if (typeOf(b[moveFrom(m)]) !== MEGA) return worth[MEGA];
     let sum = 0;
-    for (const s of new Set(bigBody(to).map(q => bodyOf(b, q)[0]))) sum += typeOf(b[s]) === KING && worth === SEE_VAL ? seeVal(pos, b[s]) : worth[typeOf(b[s])];
+    for (const s of new Set(landing(pos, m).map(q => bodyOf(b, q)[0]))) {
+      const t = typeOf(b[s]);
+      sum += t === KING && worth === SEE_VAL ? seeVal(pos, b[s]) : worth[t] - worth[crackedType(t)];
+    }
     return sum;
   }
-  // The squares the piece that makes a move will stand on.
-  const landing = (pos, m) => (typeOf(pos.board[moveFrom(m)]) === MEGA ? bigBody(moveTo(m)) : [moveTo(m)]);
-  // see() with mega knights on the board, by playing the captures out: the cheapest piece takes back each time, if that pays.
+  // The squares a move lands on.
+  const landing = (pos, m) => (isBig(typeOf(pos.board[moveFrom(m)])) ? bigBody(moveTo(m)) : [moveTo(m)]);
+  // see() with mega pieces on the board, by playing the captures out: the cheapest piece takes back each time, if that pays.
   function seeBig(pos, m) {
     const gain = taken(pos, m, SEE_VAL), on = landing(pos, m);
+    if (moveFlags(m) & F_HIT) return gain; // it goes back to where it was: nothing new to take
     let back = 0, least = Infinity, lost = 0;
     pos.makeMove(m);
     for (const r of pos.genMoves(true)) {
@@ -937,7 +995,7 @@ function CosmicChessModule(wide, high, shared) {
     for (let sq = 0; sq < N; sq++) {
       const t = typeOf(pos.board[sq]);
       if (t === QUEEN || t === AMAZON) queens++;
-      if (t > PAWN && t <= MEGA) pieces++;
+      if (t > PAWN && !isPart(t)) pieces++;
     }
     const level = queens >= 14 || pieces > 30 ? 2 : queens >= 8 || pieces > 20 ? 1 : 0;
     S.qMax = [MAX_PLY, 3, 1][level];
@@ -1321,7 +1379,8 @@ function CosmicChessModule(wide, high, shared) {
   // What a move gives away: the most the opponent can win by capturing a piece (not a pawn) next,
   // less whatever the move itself took. `at` is the square of that piece.
   function givesUp(pos, m) {
-    const promo = movePromo(m), gain = taken(pos, m, VICTIM) + (promo ? VAL[promo] - VAL[PAWN] : 0);
+    const promo = movePromo(m), mover = typeOf(pos.board[moveFrom(m)]);
+    const gain = taken(pos, m, VICTIM) + (promo ? (isBig(mover) ? 2 : 1) * VAL[promo] - VAL[mover] : 0);
     let most = 0, at = -1;
     pos.makeMove(m);
     for (const r of pos.legalMoves()) {
@@ -1619,9 +1678,9 @@ function CosmicChessModule(wide, high, shared) {
   const api = {
     W, H, MAX_SIDE, sized, forFen, sizeOf, position: fen => new (forFen(fen).Position)(fen), uciParts, lineUp,
     MATE_BOUND, VAL, VICTIM, analyze, settled, compare, sacrifice, isBookMove, see,
-    WHITE, BLACK, PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING, AMAZON, RIDER, MEGA, F_CAP, F_EP, F_CASTLE,
+    WHITE, BLACK, PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING, AMAZON, RIDER, MEGA, MEGA_PAWN, F_CAP, F_EP, F_CASTLE, F_HIT,
     START_FEN, Position, think, perft, evaluate, clearTT, toUci, sqName, sqFromName,
-    moveFrom, moveTo, movePromo, moveFlags, mkPiece, colorOf, typeOf, bodyOf, bigBody,
+    moveFrom, moveTo, movePromo, moveFlags, mkPiece, colorOf, typeOf, bodyOf, bigBody, isBig, isPart, crackedType, wholeType,
   };
   if (!shared) table.main = api;
   return api;

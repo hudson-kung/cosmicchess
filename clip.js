@@ -61,18 +61,28 @@ const CosmicClip = (() => {
     ctx.globalAlpha = a; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height); ctx.globalAlpha = 1;
   }
 
-  // ---------------- Mega knights ----------------
-  // One stands on 2 by 2 squares: its bottom left one holds code 9 and the others 10 to 12 (bottom right, top left, top right).
-  const MEGA = 9, isMega = code => (code & 15) === MEGA, isPart = code => (code & 15) > MEGA;
+  // ---------------- Mega pieces ----------------
+  // One stands on 2 by 2 squares: its bottom left one holds code 9 (knight), 13 (pawn), 14 (cracked knight) or 15 (cracked pawn),
+  // and the others 10 to 12 (bottom right, top left, top right).
+  const MEGA = 9, TYPES = [1, 2, 3, 4, 5, 6, 7, 8, MEGA, 13, 14, 15];
+  const isPart = code => (code & 15) > MEGA && (code & 15) < 13, isMega = code => (code & 15) >= MEGA && !isPart(code);
+  const isMegaPawn = code => (code & 15) === 13 || (code & 15) === 15, canCrack = code => (code & 15) === MEGA || (code & 15) === 13;
   const bigBody = (s, W) => [s, s + 1, s - W, s - W + 1];
   // All squares of the piece on square s, its own place first.
-  const bodyOf = (board, s, W) => { const part = (board[s] & 15) - MEGA; return part < 0 ? [s] : bigBody(s - (part & 1) + (part >> 1) * W, W); };
-  // What a move does to the board: the squares it leaves, the ones it lands on, and the pieces it takes as [place, code].
+  const bodyOf = (board, s, W) => { const part = isPart(board[s]) ? (board[s] & 15) - MEGA : 0; return isMega(board[s]) || part ? bigBody(s - (part & 1) + (part >> 1) * W, W) : [s]; };
+  // What a move does to the board: the squares it leaves, the ones it lands on, and the pieces it takes and
+  // the mega pieces it only cracks (then it goes back to where it was), both as [place, code]. show: what to look at once it has landed.
   function moveArea(game, i) {
     const p = game.plies[i], before = game.boards[i], W = game.cols, on = isMega(before[p.from]) ? bigBody(p.to, W) : [p.to];
     const took = [...new Set(on.filter(s => before[s]).map(s => bodyOf(before, s, W)[0]))].map(s => [s, before[s]]);
-    return { off: bodyOf(before, p.from, W), on, took };
+    const after = game.boards[i + 1], hurt = took.filter(([, code]) => canCrack(code)), whole = on.filter(s => after[s] && !isPart(after[s])).map(s => [s, after[s]]);
+    return { off: bodyOf(before, p.from, W), on, took: took.filter(([, code]) => !canCrack(code)), hurt, show: hurt.length ? hurt.map(([s]) => [s, after[s]]) : whole };
   }
+
+  const NOTHING = { took: [], hurt: [], on: [], off: [], show: [] };
+  // After move k has cracked a mega piece: how far the piece that did it still is from its own square (1 to 0), and how the mega piece shakes.
+  const comeBack = (time, k, since) => { const span = Math.min(0.26, k < time.starts.length ? time.starts[k] - time.lands[k - 1] : 1); return since > 0 && since < span ? 1 - glide(since / span) : 0; };
+  const shake = since => (since > 0 && since < 0.4 ? 0.09 * Math.sin(since * 70) * Math.exp(-since * 8) : 0);
 
   // ---------------- Attacked pieces ----------------
   // Every enemy piece that the piece on square `at` attacks, as the squares on the way there: [at, …, target].
@@ -93,8 +103,9 @@ const CosmicClip = (() => {
     };
     const straight = [[0, 1], [0, -1], [1, 0], [-1, 0]], diagonal = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
     const jumps = [[1, 2], [1, -2], [-1, 2], [-1, -2], [2, 1], [2, -1], [-2, 1], [-2, -1]];
-    if (type === MEGA) { // everything it would land on
-      for (const [dr, dc] of jumps.map(jump => jump.map(d => Math.sign(d) * (Math.abs(d) === 2 ? 12 : 4)))) {
+    if (isMega(piece)) { // everything it would land on
+      const step = Math.min(2, color ? H - 1 - row : row - 1) * (color ? 1 : -1);
+      for (const [dr, dc] of isMegaPawn(piece) ? (step ? [[step, 2], [step, -2]] : []) : jumps.map(jump => jump.map(d => Math.sign(d) * (Math.abs(d) === 2 ? 12 : 4)))) {
         const r = row + dr, c = col + dc;
         if (r < 1 || r >= H || c < 0 || c > W - 2) continue;
         const on = bigBody(r * W + c, W).filter(s => board[s]);
@@ -107,8 +118,9 @@ const CosmicClip = (() => {
     return found;
   }
   // The squares a move attacks: with the piece that moved (both, for castling), and with any piece it moved out of the way of.
-  function strikes(board, ply, W) {
-    const moved = ply.slides.map(([to]) => to), left = isMega(board[ply.to]) ? bigBody(ply.from, W) : [ply.from], found = moved.flatMap(s => attacksFrom(board, s, W));
+  function strikes(board, ply, W, { on, off, hurt }) {
+    const stayed = hurt.length > 0, left = stayed ? [] : off;
+    const moved = stayed ? [ply.from] : [...new Set([...ply.slides.map(([to]) => to), ...on])].filter(s => board[s] && !isPart(board[s])), found = moved.flatMap(s => attacksFrom(board, s, W));
     board.forEach((p, s) => {
       if (p && p >> 4 === ply.color && !moved.includes(s)) found.push(...attacksFrom(board, s, W).filter(path => path.slice(1, -1).some(q => left.includes(q))));
     });
@@ -157,15 +169,15 @@ const CosmicClip = (() => {
     });
     const big = {}, small = {}, pSize = Math.round(sq * 0.88);
     const SHARP = edit ? 1.6 : 1, PAD = Math.min(14, Math.round(sq * 0.13)); // pieces are kept larger than drawn, for when the camera is close
-    await Promise.all([0, 1].flatMap(color => [1, 2, 3, 4, 5, 6, 7, 8, MEGA].map(async type => {
-      const code = (color << 4) | type, svg = look.art(type, color), size = type === MEGA ? 2 : 1;
+    await Promise.all([0, 1].flatMap(color => TYPES.map(async type => {
+      const code = (color << 4) | type, svg = look.art(type, color), size = isMega(type) ? 2 : 1;
       [big[code], small[code]] = await Promise.all([load(svg, Math.round((pSize + 2 * PAD) * SHARP * size), { pad: PAD * SHARP * size }), load(svg, 34, { glow: color === 1 })]);
     })));
 
     const areas = game.plies.map((p, i) => moveArea(game, i));
-    const struck = game.plies.map((p, i) => (look.attacks ? strikes(game.boards[i + 1], p, game.cols) : []));
+    const struck = game.plies.map((p, i) => (look.attacks ? strikes(game.boards[i + 1], p, game.cols, areas[i]) : []));
     const xy = s => { const d = look.flipped ? squares - 1 - s : s; return [left + (d % cols) * sq, top + Math.floor(d / cols) * sq]; };
-    // Where a piece on square s is drawn. A mega knight's middle is the corner where its four squares meet.
+    // Where a piece on square s is drawn. A mega piece's middle is the corner where its four squares meet.
     const seat = (code, s) => { const [x, y] = xy(s), o = isMega(code) ? (look.flipped ? -sq / 2 : sq / 2) : 0; return [x + o, y - o]; };
     const topRight = i => (areas[i].on.length > 1 && !look.flipped ? game.plies[i].to - cols + 1 : game.plies[i].to); // on screen
     const base = document.createElement('canvas');
@@ -251,8 +263,9 @@ const CosmicClip = (() => {
       const w = text(ctx, game.names[color], nx, y + h * 0.4, right - nx - (elo ? h * 1.1 : 0));
       if (elo) { ctx.fillStyle = V.muted; font(ctx, h * 0.32, 600); text(ctx, elo, nx + w + h * 0.16, y + h * 0.4, h * 0.95); }
       // Captured pieces and material lead
-      const now = countOf(game.boards[k]), VALUE = [0, 1, 3, 3, 5, 9, 0, 12, 5, 12], opp = (color ^ 1) << 4;
-      const taken = [1, 2, 3, 8, 4, 5, MEGA, 7, 6].map(t => [t, Math.max(0, (startCount[opp | t] || 0) - (now[opp | t] || 0))]).filter(e => e[1]);
+      const now = countOf(game.boards[k]), VALUE = [0, 1, 3, 3, 5, 9, 0, 12, 5, 12, 0, 0, 0, 4, 6, 2], opp = (color ^ 1) << 4;
+      const left = (n, t) => (n[opp | t] || 0) + (n[opp | { 9: 14, 13: 15 }[t]] || 0); // a cracked one isn't taken yet
+      const taken = [1, 2, 3, 13, 8, 4, 5, MEGA, 7, 6].map(t => [t, Math.max(0, left(startCount, t) - left(now, t))]).filter(e => e[1]);
       const compact = taken.reduce((a, e) => a + e[1], 0) > 15;
       let cx = nx - 5, lead = 0;
       const cy = y + h * 0.52;
@@ -262,7 +275,7 @@ const CosmicClip = (() => {
         cx += 8;
         if (compact) { cx += 8; ctx.fillText('×' + n, cx, cy + 25); cx += ctx.measureText('×' + n).width + 8; }
       }
-      for (let t = 1; t <= MEGA; t++) lead += VALUE[t] * ((now[(color << 4) | t] || 0) - (now[opp | t] || 0));
+      for (const t of TYPES) lead += VALUE[t] * ((now[(color << 4) | t] || 0) - (now[opp | t] || 0));
       if (lead > 0) ctx.fillText('+' + lead, cx + (taken.length ? 10 : 5), cy + 25);
     }
 
@@ -355,7 +368,7 @@ const CosmicClip = (() => {
     const power = game.plies.map((p, i) => Math.max(HYPE[p.mark] || 0, p.kind === 'check' ? 0.4 : 0, p.kind === 'cap' ? 0.3 : 0.06,
       i === game.plies.length - 1 ? 1 : 0));
     const views = [{ z: 1, x: L.board / 2, y: L.board / 2 }, ...game.plies.map((p, i) => {
-      const [x, y] = seat(game.boards[i + 1][p.to], p.to), f = power[i];
+      const [x, y] = seat(game.boards[i][p.from], p.to), f = power[i];
       const view = { z: i === game.plies.length - 1 ? 1.6 : 1.06 + f * 0.36, x: x - L.bx + sq / 2, y: y - L.by + sq / 2 };
       if (!struck[i].length) return view;
       // Everything under attack stays in the picture.
@@ -399,14 +412,18 @@ const CosmicClip = (() => {
       const mid = q => xy(q).map(v => v + sq / 2);
       if (k > 1 && since < 0) drawStrikes(ctx, struck[k - 2], mid, sq, strikeOut(since, slide));
       if (ply && since > 0) drawStrikes(ctx, struck[k - 1], mid, sq, strikeIn(since));
-      const slides = new Map(moving ? ply.slides : []), before = k ? game.boards[k - 1] : null, board = game.boards[k];
+      const { took, hurt, on } = ply ? areas[k - 1] : NOTHING, hit = hurt.length > 0, back = hit ? comeBack(time, k, since) : 0;
+      const slides = new Map(moving && !hit ? ply.slides : []), before = k ? game.boards[k - 1] : null, board = game.boards[k];
+      const away = q => (hit ? q === ply.from && (moving || back > 0) : moving && (slides.has(q) || on.includes(q)));
       const put = (code, x, y, grow = 1) => {
         const d = (pSize + 2 * PAD) * grow * (isMega(code) ? 2 : 1), o = (sq - d) / 2;
         ctx.drawImage(big[code], x + o, y + o, d, d);
       };
-      for (let q = 0; q < squares; q++) if (board[q] && !isPart(board[q]) && !slides.has(q)) put(board[q], ...seat(board[q], q));
+      for (let q = 0; q < squares; q++) if (board[q] && !isPart(board[q]) && !away(q)) {
+        const [x, y] = seat(board[q], q), struckNow = hit && hurt.some(h => h[0] === q);
+        put(struckNow && moving ? before[q] : board[q], x + (struckNow ? sq * shake(since) : 0), y);
+      }
       // A piece being taken stays until the capturing piece arrives.
-      const took = ply ? areas[k - 1].took : [];
       if (moving && p < 0.86) for (const [q, code] of took) put(code, ...seat(code, q));
       if (edit && since > 0 && since < 0.7) for (const [q, code] of took) shatter(ctx, ply, q, code, since);
       for (const [q, from] of slides) {
@@ -423,9 +440,13 @@ const CosmicClip = (() => {
         }
         put(code, ...spot(p), edit ? 1 + 0.14 * Math.sin(Math.PI * p) : 1); // lifts a little on the way
       }
+      if (hit && away(ply.from)) { // it runs into the mega piece and goes back
+        const code = before[ply.from], [x0, y0] = seat(code, ply.from), [x1, y1] = seat(code, ply.to), e = 0.8 * (moving ? p : back);
+        put(code, x0 + (x1 - x0) * e, y0 + (y1 - y0) * e);
+      }
       if (edit && ply && since > 0 && since < 0.5 && power[k - 1] >= 0.3) {
-        const [x, y] = seat(board[ply.to], ply.to), f = since / 0.5;
-        ctx.beginPath(); ctx.arc(x + sq / 2, y + sq / 2, sq * ((isMega(board[ply.to]) ? 0.95 : 0.45) + 1.5 * ease(f)), 0, 7);
+        const big = isMega(before[ply.from]), [x, y] = seat(before[ply.from], ply.to), f = since / 0.5;
+        ctx.beginPath(); ctx.arc(x + sq / 2, y + sq / 2, sq * ((big ? 0.95 : 0.45) + 1.5 * ease(f)), 0, 7);
         ctx.lineWidth = sq * 0.13 * (1 - f); ctx.strokeStyle = ply.mark && HYPE[ply.mark] ? look.marks[ply.mark].color : '#fff';
         ctx.globalAlpha = 0.85 * (1 - f); ctx.stroke(); ctx.globalAlpha = 1;
       }
@@ -571,7 +592,7 @@ const CosmicClip = (() => {
       img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
     });
     const art = {}, kings = [];
-    await Promise.all([0, 1].flatMap(color => [1, 2, 3, 4, 5, 6, 7, 8, MEGA].map(async type => { art[(color << 4) | type] = await load(look.art(type, color), type === MEGA ? 600 : 300); }))
+    await Promise.all([0, 1].flatMap(color => TYPES.map(async type => { art[(color << 4) | type] = await load(look.art(type, color), isMega(type) ? 600 : 300); }))
       .concat([0, 1].map(async color => { kings[color] = await load(look.art(6, color), 700); })));
 
     const spot = s => { const d = look.flipped ? squares - 1 - s : s; return [d % cols + 0.5, Math.floor(d / cols) + 0.5]; }; // the middle of a square, in squares
@@ -613,8 +634,8 @@ const CosmicClip = (() => {
     // ---- What happens on each move ----
     const last = n - 1, STAR = { spectacular: 1, brilliant: 1, great: 1 }, OOPS = { mistake: 0.6, miss: 0.6, blunder: 1, catastrophe: 1 };
     const acts = game.plies.map((p, i) => {
-      const mover = game.boards[i][p.from], [fx, fy] = seat(mover, p.from), [tx, ty] = seat(mover, p.to), { on, off, took } = moveArea(game, i);
-      return { p, on, off, size: sizeOf(mover), fx, fy, tx, ty, struck: look.attacks ? strikes(game.boards[i + 1], p, game.cols) : [], star: !!STAR[p.mark] || i === last, color: p.mark ? VIVID[p.mark] : i === last ? GOLD : PLAIN,
+      const mover = game.boards[i][p.from], [fx, fy] = seat(mover, p.from), [tx, ty] = seat(mover, p.to), area = moveArea(game, i), { on, off, took, hurt, show } = area;
+      return { p, on, off, hurt, show, size: sizeOf(mover), fx, fy, tx, ty, struck: look.attacks ? strikes(game.boards[i + 1], p, game.cols, area) : [], star: !!STAR[p.mark] || i === last, color: p.mark ? VIVID[p.mark] : i === last ? GOLD : PLAIN,
         lit: !p.mark && i === last ? GOLD : (T.video.lit || {})[p.mark || 'plain'] || VIVID[p.mark] || PLAIN,
         took: took.length ? took : null, land: time.lands[i], start: time.starts[i], slide: time.slides[i] };
     });
@@ -658,7 +679,7 @@ const CosmicClip = (() => {
       const c = { x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e, z: from.z * Math.pow(to.z / from.z, e), r: 0 };
       c.x += 0.07 * Math.sin(t * 0.9); c.y += 0.07 * Math.sin(t * 0.7 + 1); c.r = 0.008 * Math.sin(t * 0.6);
       if (!a) return c;
-      if (since > 0) c.z *= 1 + (a.took ? 0.07 : 0.03) * Math.exp(-since * 7);
+      if (since > 0) c.z *= 1 + (a.took || a.hurt.length ? 0.07 : 0.03) * Math.exp(-since * 7);
       if (since <= 0 && a === acts[last] && n > 1) { // pull back and tip over while the last piece flies
         const f = Math.sin(Math.PI * clamp(1 + since / a.slide, 0, 1));
         c.z *= 1 - 0.2 * f; c.r += 0.12 * f;
@@ -743,14 +764,23 @@ const CosmicClip = (() => {
       if (check >= 0) { const [x, y] = spot(check); square(x, y, DANGER, 0.8 + 0.2 * Math.cos(since * 9), 1); }
 
       if (old && since < 0) drawStrikes(ctx, old.struck, spot, 1, strikeOut(since, a.slide));
-      const slides = new Map(moving ? a.p.slides : []), before = k ? game.boards[k - 1] : null;
-      for (let i = 0; i < squares; i++) if (board[i] && !isPart(board[i]) && !slides.has(i)) piece(board[i], ...seat(board[i], i));
+      const hit = a && a.hurt.length > 0, back = hit ? comeBack(time, k, since) : 0;
+      const slides = new Map(moving && !hit ? a.p.slides : []), before = k ? game.boards[k - 1] : null;
+      const away = i => (hit ? i === a.p.from && (moving || back > 0) : moving && (slides.has(i) || a.on.includes(i)));
+      for (let i = 0; i < squares; i++) if (board[i] && !isPart(board[i]) && !away(i)) {
+        const [x, y] = seat(board[i], i), struckNow = hit && a.hurt.some(h => h[0] === i);
+        piece(struckNow && moving ? before[i] : board[i], x + (struckNow ? shake(since) : 0), y);
+      }
       if (moving && p < 0.86 && a.took) for (const [q, code] of a.took) piece(code, ...seat(code, q));
       if (a && a.took && since > -0.05 && since < 0.6) { // what it captured is knocked away
         const f = clamp((since + 0.05) / 0.65, 0, 1), dx = a.tx - a.fx, dy = a.ty - a.fy, len = Math.hypot(dx, dy) || 1, e = ease(f) * 1.5;
         ctx.globalAlpha = 1 - f;
         for (const [q, code] of a.took) { const [x, y] = seat(code, q); piece(code, x + (dx / len) * e, y + (dy / len) * e + f * f * 0.5, 1 - 0.25 * f, (dx < 0 ? -1 : 1) * f * 2.6); }
         ctx.globalAlpha = 1;
+      }
+      if (hit && away(a.p.from)) { // it runs into the mega piece and goes back
+        const code = before[a.p.from], e = 0.8 * (moving ? p : back);
+        piece(code, a.fx + (a.tx - a.fx) * e, a.fy + (a.ty - a.fy) * e);
       }
       const final = a === acts[last] && n > 1;
       for (const [to, from] of slides) {
@@ -794,13 +824,13 @@ const CosmicClip = (() => {
         world(); // the star of the show, back at full brightness
         square(a.tx, a.ty, a.color, held, 0.8 + 0.2 * kick, a.size);
         square(a.tx, a.ty, '#ffffff', 0.5 * kick * held, 0, a.size);
-        ctx.globalAlpha = held; piece(board[a.p.to], a.tx, a.ty, 1 + 0.1 * kick); ctx.globalAlpha = 1;
+        ctx.globalAlpha = held; for (const [q, code] of a.show) piece(code, ...seat(code, q), 1 + 0.1 * kick); ctx.globalAlpha = 1;
         screen();
       }
 
       // Sparks thrown out by captures and rated moves.
-      if (a && since > 0 && (a.took || a.star || a.p.mark)) {
-        const f = (held ? q * beat : since) / 0.75, many = a.star ? 26 : a.took ? 20 : 10;
+      if (a && since > 0 && (a.took || a.hurt.length || a.star || a.p.mark)) {
+        const f = (held ? q * beat : since) / 0.75, many = a.star ? 26 : a.took || a.hurt.length ? 20 : 10;
         if (f < 1) {
           const [x, y] = put(a.tx, a.ty);
           for (let i = 0; i < many; i++) {
