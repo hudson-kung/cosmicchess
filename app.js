@@ -332,7 +332,7 @@
     customFen: null, edit: null,
   };
   // The position new games start from.
-  const boardFen = () => (G.mode === 'match' ? C.START_FEN : G.customFen || C.START_FEN); // a rating only means something on the normal board
+  const boardFen = () => (G.mode === 'match' || G.mode === 'puzzle' ? C.START_FEN : G.customFen || C.START_FEN); // a rating only means something on the normal board
 
   // ---------------- Engine workers (one plays, one reviews moves) ----------------
   let reqSeq = 0;
@@ -524,7 +524,7 @@
   // Analyse positions one by one in the background; each move is classified once the
   // positions before and after it are both analysed, and it has had a second look if it needs one.
   function requestReview() {
-    if (G.reviewBusy || !reviewEngine.w || !G.started) return;
+    if (G.reviewBusy || !reviewEngine.w || !G.started || puzzling()) return; // ratings would give a puzzle away
     const line = lineUci();
     let i = 0, look = null;
     while (i <= line.length && G.analysis[i] && !(i > 0 && !G.marks[i - 1] && (look = secondLook(gameLine(), i - 1)))) i++;
@@ -665,7 +665,7 @@
 
   function renderCoach() {
     const n = G.uci.length;
-    $('coach').innerHTML = [n - 2, n - 1].filter(j => j >= 0).map(coachRow).join('');
+    $('coach').innerHTML = puzzling() ? '' : [n - 2, n - 1].filter(j => j >= 0).map(coachRow).join('');
   }
 
   function reviewStats(marks = G.marks, sideOf = sideAt) {
@@ -725,9 +725,11 @@
   const matching = () => G.mode === 'match';
   // A party: a game against a friend on another computer.
   const online = () => G.mode === 'party';
+  // Puzzles: positions with a forced mate for you to find.
+  const puzzling = () => G.mode === 'puzzle';
   // Who you play against: a bot, or in a party your friend.
   const foe = () => (online() ? party.friend : matching() ? RIVAL : BOTS[G.botIdx]);
-  const playerTurn = () => !G.watch && G.started && !G.over && !G.thinking && !G.premoves.length && (both() || G.pos.side === G.playerColor) && (!online() || party.phase === 'on');
+  const playerTurn = () => !G.watch && G.started && !G.over && !G.thinking && !G.premoves.length && (both() || G.pos.side === G.playerColor) && (!online() || party.phase === 'on') && !(puzzling() && puzzle.showing);
   const colorWord = c => (c === WHITE ? 'White' : 'Black');
   const botByName = name => {
     const i = BOTS.findIndex(b => botKey(b) === name);
@@ -738,7 +740,7 @@
     ? { [WHITE]: botByName(G.watchPick.w), [BLACK]: botByName(G.watchPick.b) } : null);
   // Index of the bot playing `color`, or -1 when that side is a person.
   const botIdxFor = color => {
-    if (both() || online()) return -1;
+    if (both() || online() || puzzling()) return -1;
     const w = watchBots();
     if (w) return w[color];
     return color === G.playerColor ? -1 : BOTS.indexOf(foe());
@@ -756,7 +758,7 @@
   // Name of whoever plays `color`; in bot vs bot the colour is added so Pip vs Pip stays clear.
   const sideName = color => {
     const i = botIdxFor(color);
-    if (i < 0) return both() ? (G.pgn ? G.pgn.names[color] : colorWord(color)) : online() && color !== G.playerColor ? party.friend.name : 'You';
+    if (i < 0) return both() ? (G.pgn ? G.pgn.names[color] : colorWord(color)) : online() && color !== G.playerColor ? party.friend.name : puzzling() && color !== G.playerColor ? 'Defender' : 'You';
     return G.watch ? `${botLabel(BOTS[i])} (${colorWord(color)})` : BOTS[i].name;
   };
   const WATCH_DELAY = { slow: 1800, normal: 700, fast: 150 };
@@ -913,6 +915,9 @@
       } else if (online() && color !== G.playerColor) {
         setAvatar(av, party.friend);
         name.innerHTML = `<span class="bot-name">${escapeHtml(party.friend.name)}</span> <small>${color === WHITE ? 'White' : 'Black'}</small>`;
+      } else if (puzzling() && color !== G.playerColor) {
+        setAvatar(av, { color: '#5a4a9c', initials: '🧩' });
+        name.innerHTML = `Defender <small>${color === WHITE ? 'White' : 'Black'}</small>`;
       } else if (isPlayer) {
         av.className = 'avatar you'; av.style.background = ''; av.textContent = 'You';
         name.innerHTML = `You <small>${color === WHITE ? 'White' : 'Black'}</small>`;
@@ -1014,8 +1019,10 @@
       return setStatus(G.mode === 'watch' ? 'Pick two bots and press Start match.'
         : both() ? 'Press Start board to move for both sides.'
         : online() ? (party.phase === 'idle' ? 'Open a party, or join one with a code.' : 'Waiting for the other player.')
+        : puzzling() ? 'Pick a difficulty and press Start puzzles.'
         : matching() ? (matchOn() ? 'Your next opponent is waiting.' : 'Pick how many games and press Find a match.') : 'Pick a bot and press New game.');
     }
+    if (puzzling()) return setStatus(...puzzleStatus());
     if (both()) {
       if (G.over) {
         return setStatus(G.over.winner === -1 ? `Draw by ${G.over.reason}.` : `${colorWord(G.over.winner)} wins by ${G.over.reason}.`, 'good');
@@ -1055,18 +1062,23 @@
     // Both sides: no Resign or Pause; Stop goes back to the menu.
     const w = !!G.watch, practice = both() && G.started;
     // Matchmaking: no Hint or Undo, so the estimate is about you. None in a party either.
-    $('hintBtn').hidden = w || matching() || online();
-    $('undoBtn').hidden = w || practice || matching() || online(); // ◀ steps back instead
-    $('resignBtn').hidden = w || practice;
+    const solving = puzzling() && G.started;
+    $('hintBtn').hidden = w || matching() || online() || (solving && !!G.over);
+    $('undoBtn').hidden = w || practice || matching() || online() || solving; // ◀ steps back instead
+    $('resignBtn').hidden = w || practice || solving;
+    $('solveBtn').hidden = !solving || !!G.over;
+    $('solveBtn').disabled = puzzle.showing;
     if (Date.now() - resignArmed > 3000) $('resignBtn').textContent = resignWord();
     $('navRow').hidden = !practice;
     $('navFirst').disabled = $('navPrev').disabled = !G.uci.length;
     $('navNext').disabled = $('navLast').disabled = !G.future.length;
     $('reviewBtn').disabled = !lineUci().length;
     $('pauseBtn').hidden = !w;
-    $('stopBtn').hidden = !w && !practice;
-    $('stopBtn').title = practice ? 'Clear the board and go back to the menu' : 'Stop the match and go back to the menu';
+    $('stopBtn').hidden = !w && !practice && !solving;
+    $('stopBtn').title = solving ? 'Go back to the menu' : practice ? 'Clear the board and go back to the menu' : 'Stop the match and go back to the menu';
     document.querySelector('.actions').classList.toggle('watching', w || practice);
+    document.querySelector('.actions').classList.toggle('done', solving && !!G.over);
+    $('nextBtn').textContent = solving ? 'Next puzzle ▶' : 'Next ▶';
     document.querySelector('.actions').classList.toggle('matching', matching() || online());
     $('nextBtn').hidden = !(G.over && G.awaitNext);
     $('pgnCopyBtn').hidden = !(G.started && lineUci().length);
@@ -1081,9 +1093,10 @@
     $('setupCard').hidden = inGame || !!G.edit;
     $('editCard').hidden = !G.edit;
     $('playCard').hidden = !!G.edit;
-    $('boardTools').hidden = inGame || !!G.edit || matching() || (online() && party.phase !== 'idle');
+    $('boardTools').hidden = inGame || !!G.edit || matching() || puzzling() || (online() && party.phase !== 'idle');
     $('defaultBoardBtn').disabled = !G.customFen;
     document.body.classList.toggle('in-game', inGame);
+    document.body.classList.toggle('puzzling', puzzling());
     renderSquares();
     renderPieces(anim);
     renderBars();
@@ -1094,6 +1107,7 @@
     updateButtons();
     renderMatchBar();
     renderMatchSetup();
+    renderPuzzles();
     renderParty();
   }
 
@@ -1118,16 +1132,20 @@
     } else if (online()) {
       G.watch = null;
       G.playerColor = party.color;
+    } else if (puzzling()) {
+      G.watch = null;
+      nextPuzzle();
     } else {
       G.watch = null;
       const choice = G.colorChoice === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : G.colorChoice;
       G.playerColor = choice === 'w' ? WHITE : BLACK;
     }
-    G.startFen = online() ? party.fen : boardFen();
+    G.startFen = online() ? party.fen : puzzling() ? puzzle.fen : boardFen();
     G.pos = C.position(G.startFen);
+    if (puzzling()) G.playerColor = G.pos.side;
     G.uci = []; G.san = []; G.future = []; G.pgn = null;
     G.over = null; G.started = true; G.startedAt = new Date(); G.userFlip = false; G.standIn = '';
-    G.histId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    G.histId = puzzling() ? null : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`; // puzzles are not games to look back on
     G.selected = -1; G.targets = []; G.lastMove = null; G.hint = null; G.evalCp = 0;
     hidePromo();
     $('modal').hidden = true;
@@ -1202,6 +1220,7 @@
     if (G.over) { G.premoves = []; drag = null; }
     saveToHistory();
     if (G.over) recordMatchGame();
+    if (puzzling()) puzzleMoved();
     sound(st.over ? 'end' : st.check ? 'check' : flags & C.F_CAP ? 'cap' : flags & C.F_CASTLE ? 'castle' : 'move');
     render(animate ? anim : null);
     if (!G.over && !both() && !G.watch && held >= 0 && held !== from && canHold(withPremoves().board[held])) select(held); // picked up before the opponent moved
@@ -1211,6 +1230,7 @@
 
   function maybeBotMove() {
     if (G.over) return;
+    if (puzzling()) { puzzleReply(); return; }
     const mover = G.pos.side, idx = botIdxFor(mover);
     if (idx < 0) return;
     const bot = BOTS[idx];
@@ -1478,6 +1498,7 @@
 
   function hint() {
     if (!playerTurn() || matching() || online()) return;
+    if (puzzling()) { puzzleHint(); return; }
     setStatus('Finding a good move…');
     $('hintBtn').disabled = true;
     const ply = G.uci.length;
@@ -1489,6 +1510,154 @@
       setStatus(`Hint: try ${san}`, 'good');
       updateButtons();
     });
+  }
+
+  // ---------------- Puzzles ----------------
+  // They come from puzzles.js. Each is a position where the side to move can force mate, and the moves that do it. Until
+  // the last three, your moves are the only ones that mate in time. The defender always holds out as long as it can.
+  const LEVELS = { easy: { name: 'Easy', range: 'Mate in 1 to 3' }, medium: { name: 'Medium', range: 'Mate in 4 or 5' }, hard: { name: 'Hard', range: 'Mate in 6 or 7' } };
+  const puzzle = {
+    level: Object.hasOwn(LEVELS, store.get('puzzleLevel', '')) ? store.get('puzzleLevel', '') : 'easy',
+    fen: '', line: [], mate: 0, wrong: 0, hints: 0, showing: false, note: null, // showing: the solution is being played
+  };
+  const puzzleStats = () => Object.assign({ easy: 0, medium: 0, hard: 0, streak: 0, best: 0 }, store.get('puzzleStats', {}));
+  // Picks a random puzzle of the chosen difficulty that hasn't come up yet. Once all have, they start again.
+  function nextPuzzle() {
+    const list = CosmicPuzzles[puzzle.level], key = 'puzzleSeen.' + puzzle.level;
+    let seen = store.get(key, []);
+    if (seen.length >= list.length) seen = seen.slice(-1); // not the same one twice in a row
+    const was = new Set(seen), left = list.map((_, i) => i).filter(i => !was.has(i)), pick = left[Math.floor(Math.random() * left.length)];
+    store.set(key, [...seen, pick]);
+    const [fen, line] = list[pick].split('|');
+    Object.assign(puzzle, { fen: fen + ' 0 1', line: line.split(' '), wrong: 0, hints: 0, showing: false, note: null });
+    puzzle.mate = (puzzle.line.length + 1) / 2;
+  }
+  const movesLeft = () => puzzle.mate - Math.ceil(G.uci.length / 2);
+  function puzzleStatus() {
+    if (G.over) return puzzle.showing ? ['That was the solution. Try the next one!', ''] : [puzzle.wrong || puzzle.hints ? 'Checkmate! Puzzle solved.' : 'Checkmate! Solved without a mistake.', 'good'];
+    if (puzzle.showing) return ['Showing the solution…', ''];
+    if (puzzle.note) return puzzle.note;
+    return G.pos.side === G.playerColor ? [`${colorWord(G.playerColor)} to move. Find mate in ${movesLeft()}.`, ''] : ['Right!', 'good'];
+  }
+  // The quickest mate for the side to move, in at most n of its moves: { mate, m }, or null. Looks at everything, so only for a small n.
+  function quickMate(pos, n) {
+    for (let k = 1; k <= n; k++) {
+      for (const m of pos.legalMoves()) {
+        pos.makeMove(m);
+        const ok = (k > 1 || pos.inCheck()) && lasts(pos, k - 1);
+        pos.undoMove();
+        if (ok) return { mate: k, m };
+      }
+    }
+    return null;
+  }
+  // The side to move is getting mated in at most n more moves: is it, whatever it plays?
+  function lasts(pos, n) {
+    const replies = pos.legalMoves();
+    if (!replies.length) return pos.inCheck();
+    return n > 0 && replies.every(r => {
+      pos.makeMove(r);
+      const ok = !!quickMate(pos, n);
+      pos.undoMove();
+      return ok;
+    });
+  }
+  // How the defender holds out longest, when mate is at most n moves away.
+  function longestDefence(pos, n) {
+    let best = null, most = -1;
+    for (const r of pos.legalMoves()) {
+      pos.makeMove(r);
+      const q = quickMate(pos, n), k = q ? q.mate : 99;
+      pos.undoMove();
+      if (k > most) { most = k; best = r; }
+    }
+    return best;
+  }
+  function puzzleMove(m, animate = true) {
+    const left = movesLeft(), ply = G.uci.length, uci = G.pos.E.toUci(m);
+    let right = uci === puzzle.line[ply];
+    if (!right && left <= 3) { // near the end there can be several ways: any that still mates in time will do
+      const pos = C.position(G.pos.fen());
+      pos.makeMove(pos.moveFromUci(uci));
+      right = lasts(pos, left - 1);
+      if (right) puzzle.line = [...puzzle.line.slice(0, ply), uci]; // the rest is worked out from here
+    }
+    if (right) { applyMove(m, animate); return; }
+    puzzle.wrong++;
+    const stats = puzzleStats();
+    stats.streak = 0;
+    store.set('puzzleStats', stats);
+    puzzle.note = [`${G.pos.san(m)} doesn't force mate in ${movesLeft()}. Try again.`, 'alert'];
+    G.selected = -1; G.targets = []; G.hint = null;
+    render();
+    const board = $('board'); // shake it
+    board.classList.remove('wrong');
+    board.getBoundingClientRect();
+    board.classList.add('wrong');
+  }
+  // After every move of a puzzle, yours or the defender's.
+  function puzzleMoved() {
+    puzzle.note = null;
+    if (!G.over || puzzle.showing) return;
+    const stats = puzzleStats();
+    stats[puzzle.level]++;
+    if (!puzzle.wrong && !puzzle.hints) { stats.streak++; stats.best = Math.max(stats.best, stats.streak); }
+    store.set('puzzleStats', stats);
+  }
+  // A move of the solution. After a different way to mate than the one in puzzles.js, it is worked out here.
+  function puzzleLine(ply) {
+    if (!puzzle.line[ply]) {
+      const pos = C.position(G.pos.fen()), left = movesLeft();
+      puzzle.line[ply] = pos.E.toUci(pos.side === G.playerColor ? quickMate(pos, left).m : longestDefence(pos, left));
+    }
+    return puzzle.line[ply];
+  }
+  // The next move of the solution, a moment later: the defender's, and yours too while the solution is shown.
+  function puzzleReply() {
+    if (G.pos.side === G.playerColor && !puzzle.showing) return;
+    const game = G.gameId, ply = G.uci.length;
+    setTimeout(() => {
+      if (G.gameId !== game || G.uci.length !== ply || G.over) return;
+      applyMove(G.pos.moveFromUci(puzzleLine(ply)));
+    }, puzzle.showing ? 900 : 500);
+  }
+  // First which piece to move, then where to.
+  function puzzleHint() {
+    const uci = puzzleLine(G.uci.length), { from, to } = uciSquares(uci), again = !!G.hint;
+    puzzle.hints++;
+    G.hint = new Set(again ? [from, to] : [from]);
+    puzzle.note = [again ? `Hint: play ${G.pos.san(G.pos.moveFromUci(uci))}` : 'Hint: move the marked piece. Press again to see where.', 'good'];
+    renderSquares();
+    updateStatus();
+  }
+  function showSolution() {
+    if (!puzzling() || !G.started || G.over || puzzle.showing) return;
+    const stats = puzzleStats();
+    stats.streak = 0;
+    store.set('puzzleStats', stats);
+    puzzle.showing = true;
+    G.selected = -1; G.targets = []; G.hint = null;
+    hidePromo();
+    render();
+    if (G.pos.side === G.playerColor) puzzleReply(); // otherwise the defender's move is on its way
+  }
+  function renderPuzzles() {
+    const on = puzzling(), bar = $('puzzleBar'), stats = puzzleStats();
+    $('puzzleBox').hidden = !on;
+    bar.hidden = !on || !G.started;
+    if (!on) return;
+    const all = Object.keys(LEVELS), at = all.indexOf(puzzle.level);
+    $('puzzleMeter').dataset.level = puzzle.level;
+    document.querySelectorAll('#puzzleMeter button').forEach((b, i) => {
+      b.classList.toggle('fill', i <= at);
+      b.classList.toggle('active', i === at);
+      b.setAttribute('aria-pressed', i === at);
+    });
+    $('puzzleStats').innerHTML = all.map(k => `<div><b>${stats[k]}</b>${LEVELS[k].name}</div>`).join('') + `<div><b>${stats.best}</b>Best streak</div>`;
+    if (!G.started) return;
+    const found = Math.ceil(G.uci.length / 2);
+    bar.innerHTML = `<b><span class="level ${puzzle.level}">${LEVELS[puzzle.level].name}</span> Mate in ${puzzle.mate}<span class="streak" title="Puzzles in a row without a mistake or a hint">🔥 ${stats.streak}</span></b>` +
+      `<div class="dots">${Array.from({ length: puzzle.mate }, (_, i) => `<i class="${i < found ? (puzzle.showing ? 'drew' : 'won') : i === found ? 'now' : ''}">${i + 1}</i>`).join('')}</div>`;
   }
 
   // ---------------- Selection, drag & drop, promotion ----------------
@@ -1503,7 +1672,7 @@
   const canHold = p => !!p && C.colorOf(p) === (both() ? G.pos.side : G.playerColor);
 
   // Premoves: moves you set up while your opponent is thinking. The board shows them as if they had been played.
-  const premoving = () => !G.watch && !both() && G.started && !G.over && G.pos.side !== G.playerColor && (!online() || party.phase === 'on');
+  const premoving = () => !G.watch && !both() && !puzzling() && G.started && !G.over && G.pos.side !== G.playerColor && (!online() || party.phase === 'on');
   // The board after your premoves, and the squares they touch.
   function withPremoves() {
     const squares = new Set();
@@ -1591,13 +1760,15 @@
     renderSquares();
   }
 
+  // A move you made on the board. In a puzzle it only counts if it is the right one.
+  const playMove = (m, animate) => (puzzling() ? puzzleMove(m, animate) : applyMove(m, animate));
   function tryMove(from, to, animate = true) {
     if (premoving()) return addPremove(from, to);
     if (!playerTurn()) return false;
     const cands = G.pos.legalMoves().filter(m => C.moveFrom(m) === from && C.moveTo(m) === to);
     if (!cands.length) return false;
     if (cands.length > 1) { showPromo(cands, to); return true; }
-    applyMove(cands[0], animate);
+    playMove(cands[0], animate);
     return true;
   }
 
@@ -1613,7 +1784,7 @@
       btn.innerHTML = pieceSvg(t, mover);
       btn.setAttribute('aria-label', PIECE_NAME[t]);
       btn.title = ['', '', 'Knight', 'Bishop', 'Rook', 'Queen'][t];
-      btn.onclick = e => { e.stopPropagation(); hidePromo(); applyMove(m); };
+      btn.onclick = e => { e.stopPropagation(); hidePromo(); playMove(m); };
       box.appendChild(btn);
     }
     G.pendingPromo = to;
@@ -1996,25 +2167,26 @@
 
   // Setup screen: "You vs bot" shows the bot list and colour choice; "Bot vs bot" shows two bot pickers.
   function renderSetup() {
-    const watch = G.mode === 'watch', practice = both(), match = matching(), friend = online();
+    const watch = G.mode === 'watch', practice = both(), match = matching(), friend = online(), riddle = puzzling();
     document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('active', b.dataset.mode === G.mode));
     document.querySelectorAll('#speedSeg button').forEach(b => b.classList.toggle('active', b.dataset.speed === G.speed));
-    $('setupTitle').textContent = watch ? 'Choose the bots' : practice ? 'Play both sides' : match ? 'Matchmaking' : friend ? 'Play with a friend' : 'Choose your opponent';
-    $('bots').hidden = watch || practice || match || friend;
-    $('newBotBtn').hidden = practice || match || friend;
+    $('setupTitle').textContent = watch ? 'Choose the bots' : practice ? 'Play both sides' : match ? 'Matchmaking' : friend ? 'Play with a friend' : riddle ? 'Find the mate' : 'Choose your opponent';
+    $('bots').hidden = watch || practice || match || friend || riddle;
+    $('newBotBtn').hidden = practice || match || friend || riddle;
     $('watchBox').hidden = !watch;
     $('bothNote').hidden = !practice;
     $('pgnBox').hidden = !practice;
-    $('playAsBox').hidden = watch || practice || match;
-    $('newGameBtn').textContent = watch ? 'Start match' : practice ? 'Start board' : 'New game';
+    $('playAsBox').hidden = watch || practice || match || riddle;
+    $('newGameBtn').textContent = watch ? 'Start match' : riddle ? 'Start puzzles' : practice ? 'Start board' : 'New game';
     renderMatchSetup();
+    renderPuzzles();
     renderParty();
     const opts = BOTS.filter(b => !b.rival).map(b => `<option value="${botKey(b)}">${b.custom ? 'Custom bot' : escapeHtml(b.name)} · ${b.elo}</option>`).join('');
     for (const [id, key] of [['whiteBotSel', 'w'], ['blackBotSel', 'b']]) {
       $(id).innerHTML = opts;
       $(id).value = botKey(BOTS[botByName(G.watchPick[key])]);
     }
-    const usesCustom = watch ? [G.watchPick.w, G.watchPick.b].includes('Custom') : !practice && !match && !friend && BOTS[G.botIdx].custom;
+    const usesCustom = watch ? [G.watchPick.w, G.watchPick.b].includes('Custom') : !practice && !match && !friend && !riddle && BOTS[G.botIdx].custom;
     $('eloBox').hidden = !usesCustom;
   }
   // ---- Making your own bots ----
@@ -2133,6 +2305,10 @@
     updateStatus(); updateButtons();
   };
   $('stopBtn').onclick = goToMenu;
+  $('solveBtn').onclick = showSolution;
+  document.querySelectorAll('#puzzleMeter button').forEach(b => {
+    b.onclick = () => { puzzle.level = b.dataset.level; store.set('puzzleLevel', puzzle.level); renderPuzzles(); };
+  });
 
   function renderColorSeg() {
     document.querySelectorAll('#colorSeg button').forEach(b => b.classList.toggle('active', b.dataset.color === G.colorChoice));
@@ -2181,7 +2357,9 @@
   });
 
   $('newGameBtn').onclick = () => { if (!online()) newGame(); else if (party.phase === 'on') askRematch(); else if (party.phase === 'idle') openParty(); };
-  $('nextBtn').onclick = () => { G.awaitNext = false; render(); showGameOver(); };
+  $('nextBtn').onclick = () => {
+    if (puzzling()) { newGame(); return; }
+    G.awaitNext = false; render(); showGameOver(); };
   $('undoBtn').onclick = undo;
   $('hintBtn').onclick = hint;
   $('resignBtn').onclick = resign;
@@ -2279,7 +2457,7 @@
     const end = G.future.length ? linePosition(gameLine(), sans.length).status() : G.over;
     const over = end && end.over ? end : null;
     const d = G.startedAt || new Date(), two = n => String(n).padStart(2, '0');
-    const names = bots.map((i, c) => (G.pgn ? G.pgn.names[c] : i >= 0 ? botLabel(BOTS[i]) : both() ? colorWord(c) : online() && c !== G.playerColor ? party.friend.name : 'You'));
+    const names = bots.map((i, c) => (G.pgn ? G.pgn.names[c] : i >= 0 ? botLabel(BOTS[i]) : both() ? colorWord(c) : online() && c !== G.playerColor ? party.friend.name : puzzling() && c !== G.playerColor ? 'Defender' : 'You'));
     const tags = { Event: 'Cosmic Chess', Site: 'Cosmic Chess', Date: `${d.getFullYear()}.${two(d.getMonth() + 1)}.${two(d.getDate())}`, Round: '-',
       White: names[WHITE], Black: names[BLACK], Result: !over ? '*' : over.winner === -1 ? '1/2-1/2' : over.result };
     if (G.pgn) for (const c of [WHITE, BLACK]) if (G.pgn.elos[c]) tags[colorWord(c) + 'Elo'] = G.pgn.elos[c];
