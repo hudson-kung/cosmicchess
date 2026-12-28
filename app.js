@@ -1613,9 +1613,9 @@
   // ---------------- Puzzles ----------------
   // They come from puzzles.js. Each is a position where the side to move can force mate, and the moves that do it. Until
   // the last three, your moves are the only ones that mate in time. The defender always holds out as long as it can.
-  const LEVELS = { easy: { name: 'Easy', range: 'Mate in 1' }, medium: { name: 'Medium', range: 'Mate in 2 or 3' }, hard: { name: 'Hard', range: 'Mate in 4 or 5' } };
+  const LEVELS = { easy: { name: 'Easy', range: 'Mate in 1' }, medium: { name: 'Medium', range: 'Mate in 2' }, hard: { name: 'Hard', range: 'Mate in 3' } };
   // How far into a game the puzzle is, by the number of pieces on the board.
-  const STAGES = { early: { name: 'Early game', from: 23 }, mid: { name: 'Midgame', from: 13 }, end: { name: 'Endgame', from: 0 } };
+  const STAGES = { early: { name: 'Early game', from: 13 }, mid: { name: 'Midgame', from: 8 }, end: { name: 'Endgame', from: 0 } };
   const stageOf = fen => Object.keys(STAGES).find(k => fen.split(' ')[0].replace(/[^a-z]/gi, '').length >= STAGES[k].from);
   const puzzle = {
     level: Object.hasOwn(LEVELS, store.get('puzzleLevel', '')) ? store.get('puzzleLevel', '') : 'easy',
@@ -1625,7 +1625,7 @@
   const puzzleStats = () => Object.assign({ easy: 0, medium: 0, hard: 0, streak: 0, best: 0 }, store.get('puzzleStats', {}));
   // Picks a random puzzle of the chosen difficulty and game stage that hasn't come up yet. Once all have, they start again.
   function nextPuzzle() {
-    const list = CosmicPuzzles[puzzle.level], key = 'puzzleSeen2.' + puzzle.level;
+    const list = CosmicPuzzles[puzzle.level], key = 'puzzleSeen3.' + puzzle.level;
     const mine = list.map((_, i) => i).filter(i => stageOf(list[i]) === puzzle.stage);
     let seen = store.get(key, []), left = mine.filter(i => !seen.includes(i));
     if (!left.length) {
