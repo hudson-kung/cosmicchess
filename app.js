@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const C = CosmicChessModule();
-  const { WHITE, BLACK, PAWN, KING, AMAZON, RIDER, MEGA, MEGA_PAWN } = C;
+  const { WHITE, BLACK, PAWN, KING, AMAZON, RIDER, MEGA, MEGA_PAWN, MEGA_BISHOP, MEGA_ROOK, MEGA_QUEEN, MEGA_KING, SUPER_PAWN } = C;
   const $ = id => document.getElementById(id);
 
   // Ratings are on the same scale as the Custom bot: each fixed bot uses the same settings
@@ -236,7 +236,9 @@
   document.body.insertAdjacentHTML('afterbegin', '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>' +
     eachPieceStyle((S, c, id) => pieceGradient(id, S.stops[c])) + '</defs><style>' +
     eachPieceStyle((S, c, id) => S.style('.' + id, id, c)) + '</style></svg>');
-  for (const shapes of [MODERN_SHAPES, CLASSIC_SHAPES]) { shapes[MEGA] = shapes[2]; shapes[MEGA_PAWN] = shapes[1]; } // mega pieces are the same, only bigger
+  // Mega and super pieces look the same as the normal ones, only bigger.
+  const BIG_KIND = { [MEGA_PAWN]: 1, [MEGA]: 2, [MEGA_BISHOP]: 3, [MEGA_ROOK]: 4, [MEGA_QUEEN]: 5, [MEGA_KING]: 6, [SUPER_PAWN]: 1 };
+  for (const shapes of [MODERN_SHAPES, CLASSIC_SHAPES]) for (const [big, small] of Object.entries(BIG_KIND)) shapes[big] = shapes[small];
   const pieceSvg = (type, color, set = G.pieces) => {
     const c = color === WHITE ? 'w' : 'b';
     return `<svg class="pc pc-${c} pc-${set}-${c}" data-piece="${type} ${color}" viewBox="0 0 100 100" aria-hidden="true">${PIECE_SETS[set].art(type, c)}</svg>`;
@@ -247,9 +249,9 @@
     return '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 100 100"><defs>' + pieceGradient('g', S.stops[c]) +
       `</defs><style>${S.style('svg', 'g', c)}</style>${S.art(type, c)}</svg>`;
   };
-  const PIECE_NAME = ['', 'pawn', 'knight', 'bishop', 'rook', 'queen', 'king', 'amazon', 'knightrider', 'mega knight', '', '', '', 'mega pawn'];
-  const VALUE = [0, 1, 3, 3, 5, 9, 0, 12, 5, 12, 0, 0, 0, 8];
-  const BY_VALUE = [PAWN, 2, 3, RIDER, 4, MEGA_PAWN, 5, MEGA, AMAZON, KING]; // the order pieces are listed in
+  const PIECE_NAME = ['', 'pawn', 'knight', 'bishop', 'rook', 'queen', 'king', 'amazon', 'knightrider', 'mega knight', '', '', '', 'mega pawn', 'mega bishop', 'mega rook', 'mega queen', 'mega king', 'super pawn'];
+  const VALUE = [0, 1, 3, 3, 5, 9, 0, 12, 5, 12, 0, 0, 0, 8, 12, 20, 36, 0, 32];
+  const BY_VALUE = [PAWN, 2, 3, RIDER, 4, MEGA_PAWN, 5, MEGA, MEGA_BISHOP, AMAZON, MEGA_ROOK, SUPER_PAWN, MEGA_QUEEN, KING, MEGA_KING]; // the order pieces are listed in
 
   const store = {
     get(k, d) { try { const v = localStorage.getItem('cosmicchess.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -439,7 +441,7 @@
     return botEngine.ask({ startFen: G.startFen, moves: G.uci.slice(), opts }, cb);
   }
 
-  // Stockfish only takes 8 by 8 boards without amazons, knightriders or mega pieces, with one king and no more than 8 pawns and 16 pieces a side. On any other, Cosmo plays in its place.
+  // Stockfish only takes 8 by 8 boards without amazons, knightriders, mega or super pieces, with one king and no more than 8 pawns and 16 pieces a side. On any other, Cosmo plays in its place.
   let stockfishAsk = 0;
   function askStockfish(opts, cb) {
     const ask = ++stockfishAsk;
@@ -713,9 +715,9 @@
   const toDisp = sq => (flipped() ? G.pos.board.length - 1 - sq : sq); // its place on screen: 0 is the top left square
   // The squares of a move written like 'e2e4'.
   const uciSquares = uci => { const [from, to] = C.uciParts(uci).map(G.pos.E.sqFromName); return { from, to }; };
-  const isMegaSan = san => san[0] === 'M' || san[0] === 'G';
-  // All the squares a move starts from and lands on: four each for a mega piece, whose moves are written with an M or a G.
-  const moveSquares = (uci, san) => { const { from, to } = uciSquares(uci), body = isMegaSan(san) ? G.pos.E.bigBody : sq => [sq]; return new Set([...body(from), ...body(to)]); };
+  const spanOfSan = san => C.spanOf(Math.max(1, PIECE_LETTERS.indexOf(san[0]))); // how many squares wide the piece is
+  // All the squares a move starts from and lands on: four each for a mega piece, sixteen for a super one.
+  const moveSquares = (uci, san) => { const { from, to } = uciSquares(uci), body = sq => G.pos.E.bigBody(sq, spanOfSan(san)); return new Set([...body(from), ...body(to)]); };
   const botColor = () => G.playerColor ^ 1;
   // "Both sides" practice: you move for White and Black, and no bot plays.
   const both = () => G.mode === 'both';
@@ -790,15 +792,16 @@
     sqEl.innerHTML = '';
     document.documentElement.style.setProperty('--cols', W);
     document.documentElement.style.setProperty('--rows', H);
-    const checkSq = !G.over || G.over.reason === 'checkmate'
-      ? (G.pos.inCheck() ? G.pos.kingSq[G.pos.side] : -1) : -1;
-    const dotSet = new Set(holdsMega() ? [] : G.targets);
+    const checkSq = (!G.over || G.over.reason === 'checkmate') && G.pos.inCheck() ? G.pos.kingSq[G.pos.side] : -1;
+    const megaCheck = checkSq >= 0 && C.typeOf(G.pos.board[checkSq]) === MEGA_KING;
+    const span = heldSpan(), dotSet = new Set(span > 1 ? [] : G.targets);
     // Markers stay on both of the last two moves (yours and the bot's), each on the square it landed on.
     const badgeSquares = new Map();
     for (const j of [G.uci.length - 2, G.uci.length - 1]) {
       if (j < 0 || !G.marks[j]) continue;
       const { to } = uciSquares(G.uci[j]);
-      badgeSquares.set(isMegaSan(G.san[j]) && !flipped() ? to - W + 1 : to, j); // top right on screen
+      const past = spanOfSan(G.san[j]) - 1;
+      badgeSquares.set(flipped() ? to : to + past * (1 - W), j); // top right on screen
     }
     const trail = j => (G.uci[j] ? moveSquares(G.uci[j], G.san[j]) : new Set());
     const lastMove = G.lastMove ? trail(G.uci.length - 1) : new Set(), prevMove = trail(G.uci.length - 2);
@@ -815,7 +818,7 @@
       if (planned.has(sq)) el.classList.add('pre');
       if (chosen.includes(sq)) el.classList.add('sel');
       if (G.hint && G.hint.has(sq)) el.classList.add('hint');
-      if (sq === checkSq) el.classList.add('check');
+      if (sq === checkSq && !megaCheck) el.classList.add('check');
       if (dotSet.has(sq)) {
         const dot = document.createElement('div');
         dot.className = 'dot' + (takes(sq) ? ' cap' : '');
@@ -830,25 +833,35 @@
       if (d >= W * (H - 1)) el.insertAdjacentHTML('beforeend', `<span class="coord file">${String.fromCharCode(97 + c)}</span>`);
       sqEl.appendChild(el);
     }
-    // A mega piece's circles are huge, each in the middle of the four squares it would land on.
-    if (holdsMega()) {
+    if (megaCheck) { // one glow behind all four squares
+      const [x, y] = bigMiddle(checkSq, 2), glow = document.createElement('div');
+      glow.className = 'mega-check';
+      glow.style.left = x * 100 / W + '%'; glow.style.top = y * 100 / H + '%';
+      sqEl.appendChild(glow);
+    }
+    // A big piece's circles are huge, each in the middle of the squares it would land on. Where it slides one square at a time they
+    // are small, or they would cover each other.
+    if (span > 1) {
+      const slides = slidesBig(shown[G.selected]);
       for (const to of G.targets) {
-        const [x, y] = bigMiddle(to), dot = document.createElement('div');
-        dot.className = 'big-dot' + (G.pos.E.bigBody(to).some(q => shown[q]) ? ' cap' : '');
+        const [x, y] = bigMiddle(to, span), dot = document.createElement('div');
+        dot.className = 'big-dot' + (slides ? ' small' : '') + (G.pos.E.bigBody(to, span).some(q => shown[q] && !chosen.includes(q)) ? ' cap' : '');
         dot.dataset.to = to;
+        dot.style.setProperty('--span', span);
         dot.style.left = x * 100 / W + '%'; dot.style.top = y * 100 / H + '%';
         sqEl.appendChild(dot);
       }
     }
   }
-  const holdsMega = () => G.selected >= 0 && C.isBig(C.typeOf(withPremoves().board[G.selected]));
-  // Where a mega piece's four squares meet on screen, in squares from the top left of the board.
-  const bigMiddle = sq => { const d = toDisp(sq), W = G.pos.W, x = d % W, y = Math.floor(d / W); return flipped() ? [x, y + 1] : [x + 1, y]; };
+  const heldSpan = () => (G.selected >= 0 ? C.spanOf(C.typeOf(withPremoves().board[G.selected])) : 1); // how many squares wide the chosen piece is
+  const slidesBig = p => [MEGA_BISHOP, MEGA_ROOK, MEGA_QUEEN, MEGA_KING].includes(C.typeOf(p));
+  // The middle of a piece on screen, in squares from the top left of the board, by its bottom left square and how many squares wide it is.
+  const bigMiddle = (sq, n) => { const d = toDisp(sq), W = G.pos.W, x = d % W, y = Math.floor(d / W), half = n / 2; return flipped() ? [x + 1 - half, y + half] : [x + half, y + 1 - half]; };
 
   const pieceEls = new Map();
-  // Puts a piece on its square. A mega piece is placed by its bottom left one, and drawn from whichever is top left on screen.
+  // Puts a piece on its square. A big piece is placed by its bottom left one, and drawn from whichever is top left on screen.
   function placeEl(el, sq) {
-    const { W, H } = G.pos, d = toDisp(!el.classList.contains('mega') ? sq : flipped() ? sq + 1 : sq - W);
+    const { W, H } = G.pos, past = (+el.dataset.span || 1) - 1, d = toDisp(flipped() ? sq + past : sq - past * W);
     el.style.left = (d % W) * 100 / W + '%';
     el.style.top = Math.floor(d / W) * 100 / H + '%';
   }
@@ -860,9 +873,11 @@
     const b = withPremoves().board;
     for (let sq = 0; sq < b.length; sq++) {
       const p = b[sq];
-      if (!p || C.isPart(C.typeOf(p))) continue; // a mega piece is drawn once, not on each square
+      if (!p || C.isPart(C.typeOf(p))) continue; // a big piece is drawn once, not on each square
       const el = document.createElement('div');
       el.className = 'piece ' + (C.colorOf(p) === WHITE ? 'w' : 'b') + (C.isBig(C.typeOf(p)) ? ' mega' : '');
+      el.dataset.span = C.spanOf(C.typeOf(p));
+      el.style.setProperty('--span', el.dataset.span);
       el.innerHTML = pieceSvg(C.typeOf(p), C.colorOf(p));
       const startSq = anim && anim.has(sq) && p === G.pos.board[sq] ? anim.get(sq) : sq;
       placeEl(el, startSq);
@@ -920,7 +935,7 @@
 
   function countPieces(board) {
     const counts = [0, 1].map(() => new Array(PIECE_NAME.length).fill(0));
-    for (const p of board) if (p && !C.isPart(C.typeOf(p))) counts[C.colorOf(p)][C.typeOf(p)]++; // a mega piece's other squares are not pieces of their own
+    for (const p of board) if (p && !C.isPart(C.typeOf(p))) counts[C.colorOf(p)][C.typeOf(p)]++; // a big piece's other squares are not pieces of their own
     return counts;
   }
   let startCounts = { fen: '', counts: null }; // pieces on the board the game started from
@@ -941,7 +956,7 @@
       else html += pieceSvg(t, opp).repeat(taken[t]);
     }
     let mat = 0;
-    for (const p of G.pos.board) if (p) mat += (C.colorOf(p) === color ? 1 : -1) * VALUE[C.typeOf(p)];
+    for (const p of G.pos.board) if (p) mat += (C.colorOf(p) === color ? 1 : -1) * (VALUE[C.typeOf(p)] || 0);
     if (mat > 0) html += `<span class="adv">+${mat}</span>`;
     return html;
   }
@@ -1167,9 +1182,9 @@
       anim.set(at, rook);
     }
     const { W, E } = G.pos, before = G.pos.board.slice();
-    if (C.isBig(C.typeOf(before[from])) && C.movePromo(m)) { // its two new pieces come from the squares in front
-      const front = G.pos.side === WHITE ? -W : 0;
-      for (const side of [0, 1]) anim.set(to + front + side, from + front + side);
+    if (C.isBig(C.typeOf(before[from])) && C.movePromo(m)) { // its new pieces come from the squares in front
+      const n = C.spanOf(C.typeOf(before[from])), front = G.pos.side === WHITE ? -W * (n - 1) : 0;
+      for (let side = 0; side < n; side++) anim.set(to + front + side, from + front + side);
     }
     G.pos.makeMove(m);
     G.uci.push(G.pos.E.toUci(m));
@@ -1349,7 +1364,7 @@
   }
 
   // ---------------- PGN import ----------------
-  const PIECE_LETTERS = ' PNBRQKAHM   G'; // index = piece type
+  const PIECE_LETTERS = C.PIECE_CHARS.toUpperCase(); // index = piece type
   function matchSan(pos, tok) {
     const s = tok.replace(/e\.p\.$/, '').replace(/[+#!?]+/g, '');
     const legal = pos.legalMoves();
@@ -1358,7 +1373,7 @@
       return legal.find(m => (C.moveFlags(m) & C.F_CASTLE) && (C.moveTo(m) < C.moveFrom(m)) === long) || null;
     }
     // An x before a square means it was captured. Only very wide boards have a file called x, and it is then followed by something else.
-    const r = s.match(/^([KQRBNAHMG])?((?!x[a-z]\d)[a-z])?(\d{1,2})?[x:-]?([a-z]\d{1,2})(?:=?([QRBNqrbn]))?$/);
+    const r = s.match(/^([KQRBNAHMGETWJS])?((?!x[a-z]\d)[a-z])?(\d{1,2})?[x:-]?([a-z]\d{1,2})(?:=?([QRBNqrbn]))?$/);
     if (!r) return null;
     const type = r[1] ? PIECE_LETTERS.indexOf(r[1]) : PAWN;
     const promo = (r[5] || '').toLowerCase();
@@ -1477,7 +1492,7 @@
   }
 
   // ---------------- Selection, drag & drop, promotion ----------------
-  // A mega piece can be picked up by any of its squares.
+  // A big piece can be picked up by any of its squares.
   function select(sq) {
     const { board: shown } = withPremoves();
     G.selected = G.pos.E.bodyOf(shown, sq)[0];
@@ -1497,12 +1512,12 @@
     for (const { from, to } of G.premoves) {
       const p = b[from], t = C.typeOf(p), color = G.playerColor;
       if (!p || C.colorOf(p) !== color) break; // it was taken
-      const big = C.isBig(t), off = E.bodyOf(b, from), on = big ? E.bigBody(to) : [to], parts = off.map(q => b[q]);
+      const off = E.bodyOf(b, from), on = E.bigBody(to, C.spanOf(t)), parts = off.map(q => b[q]);
       for (const q of off) b[q] = 0;
       for (const q of on) if (b[q]) for (const s of E.bodyOf(b, q)) b[s] = 0;
       on.forEach((q, i) => { b[q] = parts[i]; });
       const last = on.filter(q => Math.floor(q / W) === (color === WHITE ? 0 : H - 1));
-      if ((t === PAWN || t === MEGA_PAWN) && last.length) { // premoves always promote to a queen
+      if ((t === PAWN || C.isBigPawn(t)) && last.length) { // premoves always promote to a queen
         for (const q of on) b[q] = 0;
         for (const q of last) b[q] = mkPiece(color, 5);
       }
@@ -1548,13 +1563,24 @@
       else { G.premoves = []; G.selected = -1; G.targets = []; render(); }
     }, 200);
   }
-  // The target at a point on the screen, or -1: the square there, or for a mega piece the nearest circle, if the point is in or close to it.
-  function targetAt(x, y) {
-    if (!holdsMega()) { const sq = sqFromPoint(x, y); return sq >= 0 && G.selected >= 0 && G.targets.includes(sq) ? sq : -1; }
-    const r = board.getBoundingClientRect(), size = r.width / G.pos.W;
-    let best = -1, near = 0.95;
+  // How far the chosen piece is held from its middle, in squares: a big one stays where you grabbed it.
+  function heldOff(e, sq, span) {
+    if (span === 1) return [0, 0];
+    const r = board.getBoundingClientRect(), size = r.width / G.pos.W, [cx, cy] = bigMiddle(sq, span);
+    return [(e.clientX - r.left) / size - cx, (e.clientY - r.top) / size - cy];
+  }
+  // The target at a point on the screen, or -1: the square there, or for a big piece the nearest circle, if the point is in or close to it.
+  // `off` is how far from its middle a big piece is being dragged. Without it this is a click, and one on the piece itself only counts right on a circle.
+  function targetAt(x, y, off) {
+    if (G.selected < 0) return -1;
+    const span = heldSpan();
+    if (span === 1) { const sq = sqFromPoint(x, y); return sq >= 0 && G.targets.includes(sq) ? sq : -1; }
+    const r = board.getBoundingClientRect(), size = r.width / G.pos.W, [ox, oy] = off || [0, 0];
+    const px = (x - r.left) / size - ox, py = (y - r.top) / size - oy, away = to => { const [cx, cy] = bigMiddle(to, span); return Math.hypot(px - cx, py - cy); };
+    const onItself = G.pos.E.bodyOf(withPremoves().board, G.selected).includes(sqFromPoint(x, y));
+    let best = -1, near = off ? Math.min(0.475 * span, away(G.selected)) : onItself ? 0.3 : 0.475 * span; // let go near where it was: no move
     for (const to of G.targets) {
-      const [cx, cy] = bigMiddle(to), far = Math.hypot((x - r.left) / size - cx, (y - r.top) / size - cy);
+      const far = away(to);
       if (far < near) { near = far; best = to; }
     }
     return best;
@@ -1638,7 +1664,7 @@
     goToMenu(); // leave a finished game's board behind
     const p = C.position(boardFen());
     // `made` is the board as you last left it by hand: a new size is always worked out from that one, so going smaller and back loses nothing.
-    G.edit = { board: Array.from(p.board), side: p.side, tool: 'move', w: p.W, h: p.H, made: null };
+    G.edit = { board: Array.from(p.board), side: p.side, tool: 'move', section: 'normal', w: p.W, h: p.H, made: null };
     render();
     renderEditor();
   }
@@ -1658,20 +1684,17 @@
     goToMenu();
   }
 
-  // Empties a square of the board being edited, with the rest of the piece if a mega piece stands there.
+  // Empties a square of the board being edited, with the rest of the piece if a big piece stands there.
   const clearSquare = sq => { const E = G.edit; for (const q of C.sized(E.w, E.h).bodyOf(E.board, sq)) E.board[q] = 0; };
-  // The bottom left square of a mega piece placed at a row and column, moved in from the edge if it has to be. -1 if the board is too small.
-  const megaPlace = (r, c) => { const E = G.edit; return E.w < 2 || E.h < 2 ? -1 : Math.max(1, Math.min(E.h - 1, r)) * E.w + Math.max(0, Math.min(E.w - 2, c)); };
-  const bigCode = (piece, part) => (part ? mkPiece(C.colorOf(piece), MEGA + part) : piece); // what each square of a big or small piece holds
-  // Puts a piece (0 for none) on a square. `grab` is which of its squares a mega piece is held by.
-  function putPiece(sq, piece, grab = 0) {
-    const E = G.edit;
-    if (!C.isBig(C.typeOf(piece))) { clearSquare(sq); E.board[sq] = piece; return; }
-    const at = megaPlace(Math.floor(sq / E.w) + (grab < 0 ? 1 : 0), sq % E.w - (grab === 1 || grab === 1 - E.w ? 1 : 0));
+  // The bottom left square of a big piece placed at a row and column, moved in from the edge if it has to be. -1 if the board is too small.
+  const bigPlace = (r, c, n) => { const E = G.edit; return E.w < n || E.h < n ? -1 : Math.max(n - 1, Math.min(E.h - 1, r)) * E.w + Math.max(0, Math.min(E.w - n, c)); };
+  // Puts a piece (0 for none) on a square. `grab` is which of its squares a big piece is held by: how far up and right of its bottom left one.
+  function putPiece(sq, piece, [up, right] = [0, 0]) {
+    const E = G.edit, n = C.spanOf(C.typeOf(piece)), at = bigPlace(Math.floor(sq / E.w) + up, sq % E.w - right, n);
     if (at < 0) return;
-    const body = C.sized(E.w, E.h).bigBody(at);
+    const body = C.sized(E.w, E.h).bigBody(at, n);
     body.forEach(clearSquare);
-    body.forEach((q, part) => { E.board[q] = bigCode(piece, part); });
+    body.forEach((q, part) => { E.board[q] = piece && C.partOf(piece, part); });
   }
   const pieceOn = sq => { const E = G.edit; return E.board[C.sized(E.w, E.h).bodyOf(E.board, sq)[0]]; };
 
@@ -1689,14 +1712,15 @@
       E.board = new Array(w * h).fill(0);
       from.board.forEach((p, sq) => {
         if (!p || C.isPart(C.typeOf(p))) return;
-        const top = Math.floor(sq / from.w) < from.h / 2, body = C.sized(from.w, from.h).bodyOf(from.board, sq); // a mega piece moves as one, or not at all
+        const top = Math.floor(sq / from.w) < from.h / 2, body = C.sized(from.w, from.h).bodyOf(from.board, sq); // a big piece moves as one, or not at all
         const to = body.map(q => [Math.floor(q / from.w) + (top ? 0 : h - from.h), q % from.w + over]);
-        if (to.every(([r, c]) => c >= 0 && c < w && r >= 0 && r < h && (h >= from.h || top === r < h / 2))) to.forEach(([r, c], part) => { E.board[r * w + c] = bigCode(p, part); });
+        if (to.every(([r, c]) => c >= 0 && c < w && r >= 0 && r < h && (h >= from.h || top === r < h / 2))) to.forEach(([r, c], part) => { E.board[r * w + c] = C.partOf(p, part); });
       });
     }
     E.w = w; E.h = h;
   }
 
+  const SECTIONS = { normal: 1, mega: 2, super: 4 }; // how many squares wide the pieces in each are
   function renderEditor() {
     const E = G.edit;
     if (!E) return;
@@ -1704,13 +1728,15 @@
     G.pos = C.position(fen);
     renderSquares();
     renderPieces();
+    const span = SECTIONS[E.section];
     for (const [id, color] of [['paletteW', WHITE], ['paletteB', BLACK]]) {
-      $(id).innerHTML = BY_VALUE.slice().reverse().map(t => {
+      $(id).innerHTML = BY_VALUE.filter(t => C.spanOf(t) === span).reverse().map(t => {
         const key = mkPiece(color, t), label = `${colorWord(color)} ${PIECE_NAME[t]}`;
-        return `<button type="button" data-tool="${key}" class="${E.tool === key ? 'active' : ''}" title="${label}" aria-label="${label}, ${counts[color][t]} on the board">` +
-          `${pieceSvg(t, color)}${C.isBig(t) ? '<span class="big">2×2</span>' : ''}<span class="n">${counts[color][t]}</span></button>`;
+        return `<button type="button" data-tool="${key}" class="${E.tool === key ? 'active' : ''}" title="${label}" aria-label="${label}, ${counts[color][t]} on the board"${E.w < span || E.h < span ? ' disabled' : ''}>` +
+          `${pieceSvg(t, color)}<span class="n">${counts[color][t]}</span></button>`;
       }).join('');
     }
+    document.querySelectorAll('#sectionSeg button').forEach(b => b.classList.toggle('active', b.dataset.section === E.section));
     document.querySelectorAll('#editTools button').forEach(b => b.classList.toggle('active', b.dataset.tool === E.tool));
     document.querySelectorAll('#firstSeg button').forEach(b => b.classList.toggle('active', +b.dataset.side === E.side));
     for (const [id, n] of [['sizeW', E.w], ['sizeH', E.h]]) {
@@ -1720,7 +1746,7 @@
     }
     const problem = boardProblem(fen);
     $('editRules').innerHTML = [WHITE, BLACK].map(c => {
-      const kings = counts[c][KING];
+      const kings = counts[c][KING] + counts[c][MEGA_KING];
       if (kings === 1 || !counts[c].some(n => n)) return '';
       return `<div>${kings ? `<b>${colorWord(c)} has ${kings} kings.</b> They can be captured until one is left, then checkmate counts.`
         : `<b>${colorWord(c)} has no king.</b> ${colorWord(c ^ 1)} wins by capturing everything.`}</div>`;
@@ -1740,7 +1766,8 @@
     e.preventDefault();
     board.setPointerCapture(e.pointerId);
     if (E.tool === 'move' && e.button === 0) {
-      if (E.board[sq]) editDrag = { from: sq, el: pieceEls.get(sq), grab: sq - G.pos.E.bodyOf(E.board, sq)[0] };
+      const at = G.pos.E.bodyOf(E.board, sq)[0], grab = [Math.floor(at / E.w) - Math.floor(sq / E.w), sq % E.w - at % E.w];
+      if (E.board[sq]) editDrag = { from: sq, el: pieceEls.get(sq), grab, off: heldOff(e, at, C.spanOf(C.typeOf(E.board[at]))) };
       else renderEditor();
       return;
     }
@@ -1756,7 +1783,7 @@
     const size = board.getBoundingClientRect().width / G.pos.W;
     if (editDrag.el) {
       editDrag.el.classList.add('dragging');
-      carry(editDrag.el, e, editDrag.grab);
+      carry(editDrag.el, e, editDrag.off);
       return;
     }
     // Fill every square the pointer passed over, even when it moves fast.
@@ -1767,8 +1794,8 @@
       const sq = sqFromPoint(editDrag.x + (dx * i) / steps, editDrag.y + (dy * i) / steps);
       if (sq < 0 || pieceOn(sq) === editDrag.paint) continue;
       if (C.isBig(C.typeOf(editDrag.paint))) { // the next one waits until there is room beside the last
-        const at = megaPlace(Math.floor(sq / G.edit.w), sq % G.edit.w);
-        if (at < 0 || G.pos.E.bigBody(at).some(q => pieceOn(q) === editDrag.paint)) continue;
+        const n = C.spanOf(C.typeOf(editDrag.paint)), at = bigPlace(Math.floor(sq / G.edit.w), sq % G.edit.w, n);
+        if (at < 0 || G.pos.E.bigBody(at, n).some(q => pieceOn(q) === editDrag.paint)) continue;
       }
       putPiece(sq, editDrag.paint);
       G.edit.made = null;
@@ -1795,6 +1822,10 @@
     const btn = e.target.closest('button'), E = G.edit;
     if (!btn || !E) return;
     if (btn.dataset.tool) E.tool = /^\d+$/.test(btn.dataset.tool) ? +btn.dataset.tool : btn.dataset.tool;
+    else if (btn.dataset.section) {
+      E.section = btn.dataset.section;
+      if (typeof E.tool === 'number') E.tool = 'move'; // that piece is in another section
+    }
     else if (btn.dataset.side) E.side = +btn.dataset.side;
     else if (btn.dataset.size) resizeBoard(E.w + (btn.dataset.size === 'sizeW' ? +btn.dataset.by : 0), E.h + (btn.dataset.size === 'sizeH' ? +btn.dataset.by : 0));
     else if (btn.id === 'editClear') { E.board = E.board.map(() => 0); E.made = null; }
@@ -1832,17 +1863,11 @@
 
   let drag = null;
   const board = $('board');
-  // Moves a piece with the pointer, held by the middle of one square. `grab` says which one, for a mega piece; without it, that is held by its own middle.
-  function carry(el, e, grab) {
-    const r = board.getBoundingClientRect(), size = r.width / G.pos.W;
-    let right = 0, down = 0; // squares from its top left on screen to the one held
-    if (el.classList.contains('mega') && grab == null) right = down = 0.5;
-    else if (el.classList.contains('mega')) {
-      right = grab === 1 || grab === 1 - G.pos.W ? 1 : 0; down = grab >= 0 ? 1 : 0;
-      if (flipped()) { right = 1 - right; down = 1 - down; }
-    }
-    el.style.left = (e.clientX - r.left - size * (right + 0.5)) + 'px';
-    el.style.top = (e.clientY - r.top - size * (down + 0.5)) + 'px';
+  // Moves a piece with the pointer. `off` is how far from its middle it is held.
+  function carry(el, e, [ox, oy]) {
+    const r = board.getBoundingClientRect(), size = r.width / G.pos.W, half = el.dataset.span / 2;
+    el.style.left = (e.clientX - r.left - size * (half + ox)) + 'px';
+    el.style.top = (e.clientY - r.top - size * (half + oy)) + 'px';
   }
 
   board.addEventListener('pointerdown', e => {
@@ -1859,7 +1884,7 @@
       select(sq);
       const el = pieceEls.get(sq);
       if (el) {
-        drag = { sq, el, wasSelected, moved: false, last: e, x0: e.clientX, y0: e.clientY, hover: -1 };
+        drag = { sq, el, wasSelected, moved: false, last: e, off: heldOff(e, G.selected, heldSpan()), x0: e.clientX, y0: e.clientY, hover: -1 };
         board.setPointerCapture(e.pointerId);
       }
       e.preventDefault();
@@ -1873,12 +1898,12 @@
     if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4) return;
     drag.moved = true; drag.last = e;
     drag.el.classList.add('dragging');
-    carry(drag.el, e);
-    const sq = targetAt(e.clientX, e.clientY);
+    carry(drag.el, e, drag.off);
+    const sq = targetAt(e.clientX, e.clientY, drag.off);
     if (sq !== drag.hover) {
       document.querySelectorAll('.sq.hover').forEach(el => el.classList.remove('hover'));
       if (sq >= 0) {
-        for (const q of holdsMega() ? G.pos.E.bigBody(sq) : [sq]) document.querySelector(`.sq[data-sq="${q}"]`).classList.add('hover');
+        for (const q of G.pos.E.bigBody(sq, heldSpan())) document.querySelector(`.sq[data-sq="${q}"]`).classList.add('hover');
       }
       drag.hover = sq;
     }
@@ -1891,7 +1916,7 @@
     drag = null;
     try { board.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
     document.querySelectorAll('.sq.hover').forEach(el => el.classList.remove('hover'));
-    const sq = cancelled ? -1 : targetAt(e.clientX, e.clientY);
+    const sq = cancelled ? -1 : targetAt(e.clientX, e.clientY, d.off);
     if (d.moved && sq >= 0) {
       d.el.classList.remove('dragging');
       d.el.style.transition = 'none';
@@ -2465,7 +2490,7 @@
   // Whoever opens the party hosts it: their app deals the colours and the board, and its record of the game counts
   // when the two differ. Everything the other app sends is checked before it is used.
   // Messages: hello (joining), state (the whole game, from the host), move, resign and again (a rematch).
-  const RULES = 4; // both apps need the same number: raise it whenever a piece starts to move differently
+  const RULES = 5; // both apps need the same number: raise it whenever a piece starts to move differently
   const NOBODY = { name: 'Your friend', initials: '?', color: '#4a4f86', opts: {} };
   const party = {
     phase: 'idle', // idle, opening, waiting, joining, on, or lost while the other player is trying to come back
