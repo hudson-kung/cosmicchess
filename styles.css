@@ -457,6 +457,21 @@ button.small { padding: 6px 10px; font-size: 13px; }
 .coach-row + .coach-row { margin-top: 4px; }
 .coach b { color: var(--text); }
 .coach .badge { margin-top: 1px; }
+/* Stepping through a game: room for the explanation, so the buttons below stay put on most moves */
+.coach.reviewing { min-height: 136px; }
+.why { margin-top: 5px; }
+.why.better, .moment .better { display: block; margin-top: 6px; padding: 6px 9px; border-radius: 8px; border-left: 3px solid #81b64c; background: rgba(129, 182, 76, 0.14); color: var(--text); }
+.better i { font-style: normal; font-weight: 700; color: #a5d873; margin-right: 6px; }
+.coach button { margin-top: 8px; }
+.arrows { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 7; }
+.arrows polygon { opacity: 0.82; }
+.arrows .better { fill: #81b64c; }
+.arrows .reply { fill: #e0453a; }
+.moments-title { margin: 0 0 8px; font-size: 14px; text-align: left; }
+.moments { display: flex; flex-direction: column; gap: 6px; max-height: 250px; overflow-y: auto; margin: 0 0 16px; }
+.modal-card .moment { display: flex; align-items: flex-start; gap: 4px; width: 100%; flex: none; margin: 0; padding: 8px 10px; text-align: left; font-size: 13px; font-weight: 400; line-height: 1.4; color: var(--muted); white-space: normal; }
+.moment b { color: var(--text); }
+.moment > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 
 .stats { width: 100%; border-collapse: collapse; margin: 0 0 18px; font-size: 13.5px; text-align: left; }
 .stats th { color: var(--muted); font-weight: 600; font-size: 12px; padding: 0 6px 6px; text-align: right; }
@@ -507,6 +522,7 @@ button.small { padding: 6px 10px; font-size: 13px; }
 .modal-card p { color: var(--muted); margin: 0 0 18px; }
 .modal-actions { display: flex; gap: 8px; }
 .modal-actions button { flex: 1; margin: 0; }
+#modal .modal-actions { position: sticky; bottom: -22px; margin: 0 -28px -22px; padding: 12px 28px 22px; background: #1a1d3f; } /* in reach however long the card is */
 
 @media (max-width: 900px) {
   :root { --least: 0px; --room-w: min(calc(100vw - 52px), 720px); --room-h: min(calc(100vh - 176px), 720px); }

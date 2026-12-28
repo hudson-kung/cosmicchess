@@ -327,6 +327,7 @@
     // Both sides: moves ahead of the shown position (after stepping back), next move first,
     // and the players and result of a game loaded from a PGN.
     future: [], pgn: null, modalCloses: false,
+    review: null, // while a finished game is reviewed: how to go back to it (see startReview)
     // Custom starting board: a FEN, or null for the normal one. `edit` is set while the board editor
     // is open: { board, side, tool, before }.
     customFen: null, edit: null,
@@ -647,10 +648,61 @@
       const p = linePosition(line, j), bm = p.moveFromUci(bestUci);
       if (bm) bestSan = p.san(bm);
     }
-    return { cls, extra, loss, bestSan, at: Date.now() };
+    return { cls, extra, loss, bestSan, bestUci, bestS, played, second, at: Date.now() };
   }
 
-  function coachRow(j) {
+  // The words for a rated move (see explain.js), worked out the first time they are needed.
+  function whyOf(j) {
+    const mk = G.marks[j];
+    if (mk && !mk.why) {
+      try { mk.why = CosmicExplain.explain(C, gameLine(), j, mk); } catch { mk.why = { text: '', better: '', best: null, reply: null }; }
+    }
+    return mk && mk.why;
+  }
+  const boldMoves = t => escapeHtml(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+  const KEY_MARKS = ['brilliant', 'great', 'miss', 'mistake', 'blunder'];
+  const isKeyMove = j => !!G.marks[j] && KEY_MARKS.includes(G.marks[j].cls);
+  // The arrows of a review: the better move in green, and the answer that punishes the one played in red.
+  function reviewArrows() {
+    const j = G.uci.length - 1;
+    if (!both() || !G.started || !G.markersOn || j < 0 || !G.marks[j]) return [];
+    const why = whyOf(j);
+    return [why.reply && ['reply', why.reply], why.best && ['better', why.best]].filter(Boolean);
+  }
+  function renderArrows() {
+    const { W, H } = G.pos, svg = $('arrows');
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.innerHTML = reviewArrows().map(([cls, { uci, san }]) => {
+      const { from, to } = uciSquares(uci), n = spanOfSan(san);
+      const [x1, y1] = bigMiddle(from, n), [x2, y2] = bigMiddle(to, n), len = Math.hypot(x2 - x1, y2 - y1) || 1;
+      const ux = (x2 - x1) / len, uy = (y2 - y1) / len, at = (a, b) => `${(x1 + ux * a - uy * b).toFixed(3)},${(y1 + uy * a + ux * b).toFixed(3)}`;
+      const s = 0.3, e = len - 0.1, h = e - 0.42; // starts a little off the middle, and its head ends just before it
+      return `<polygon class="${cls}" points="${[at(s, -0.09), at(h, -0.09), at(h, -0.25), at(e, 0), at(h, 0.25), at(h, 0.09), at(s, 0.09)].join(' ')}"/>`;
+    }).join('');
+  }
+
+  // Stepping through a game: the last move only, with its explanation and the better move.
+  function reviewCard() {
+    const j = G.uci.length - 1, mk = G.marks[j], why = whyOf(j);
+    const next = lineUci().findIndex((u, k) => k > j && isKeyMove(k));
+    const more = next < 0 ? '' : `<button type="button" class="small" data-go="${next + 1}">Next key moment ▶</button>`;
+    if (j < 0) return (lineUci().length ? '<div class="why">Step through the game with ▶ to see each move explained.</div>' : '') + more;
+    return coachRow(j, true) + (mk && why.text ? `<div class="why">${boldMoves(why.text)}</div>` : '') +
+      (mk && why.better ? `<div class="why better"><i>Better</i>${boldMoves(why.better)}</div>` : '') + more;
+  }
+  // The key moments of the game, for the review window.
+  function keyMoments() {
+    const first = +G.startFen.split(' ')[5] || 1, off = startSide() === BLACK ? 1 : 0, sans = lineSan();
+    const rows = sans.map((san, j) => {
+      if (!isKeyMove(j)) return '';
+      const why = whyOf(j), n = first + ((j + off) >> 1);
+      return `<button type="button" class="moment" data-go="${j + 1}">${badgeHtml(markCls(G.marks[j]))}<span><b>${n}${sideAt(j) === BLACK ? '…' : '.'} ${san}</b> ${boldMoves(why.text)}${
+        why.better ? `<span class="better"><i>Better</i>${boldMoves(why.better)}</span>` : ''}</span></button>`;
+    }).join('');
+    return rows && `<h3 class="moments-title">Key moments</h3><div class="moments">${rows}</div>`;
+  }
+
+  function coachRow(j, explained) {
     const who = escapeHtml(sideName(sideAt(j)));
     const mk = G.marks[j];
     if (!mk) {
@@ -658,14 +710,16 @@
       return `<div class="coach-row"><span class="badge pending">…</span><span>${who}: <b>${G.san[j]}</b>${pending}</span></div>`;
     }
     const cls = markCls(mk);
-    const better = mk.bestSan && ['good', 'inaccuracy', 'mistake', 'miss', 'blunder', 'catastrophe'].includes(cls)
+    const better = !explained && mk.bestSan && ['good', 'inaccuracy', 'mistake', 'miss', 'blunder', 'catastrophe'].includes(cls)
       ? ` Best was <b>${mk.bestSan}</b>.` : '';
     return `<div class="coach-row">${badgeHtml(cls)}<span>${who}: <b>${G.san[j]}</b> is ${MARKS[cls].phrase}${MARKS[cls].phrase.endsWith('!') ? '' : '.'}${better}</span></div>`;
   }
 
   function renderCoach() {
     const n = G.uci.length;
-    $('coach').innerHTML = puzzling() ? '' : [n - 2, n - 1].filter(j => j >= 0).map(coachRow).join('');
+    const review = both() && G.started;
+    $('coach').classList.toggle('reviewing', review && !!lineUci().length);
+    $('coach').innerHTML = puzzling() ? '' : review ? reviewCard() : [n - 2, n - 1].filter(j => j >= 0).map(coachRow).join('');
   }
 
   function reviewStats(marks = G.marks, sideOf = sideAt) {
@@ -694,13 +748,16 @@
     const you = st[colA], bot = st[colB];
     const headA = byColour ? escapeHtml(sideName(WHITE)) : 'You', headB = byColour ? escapeHtml(sideName(BLACK)) : escapeHtml(foe().name);
     const done = G.marks.filter(Boolean).length;
+    const list = el.querySelector('.moments'), scrolled = list ? list.scrollTop : 0;
+    $('modalReview').hidden = both() || puzzling() || !lineUci().length;
     el.innerHTML = `<table class="stats"><thead><tr><th></th><th>${headA}</th><th>${headB}</th></tr></thead><tbody>
       <tr class="acc"><td>Accuracy</td><td>${avg(you.acc)}</td><td>${avg(bot.acc)}</td></tr>
       ${reviewOrder().map(c => {
         const a = you.counts[c] || 0, b = bot.counts[c] || 0;
         return `<tr class="${a + b ? '' : 'zero'}"><td>${badgeHtml(c)}${MARKS[c].label}</td><td>${a}</td><td>${b}</td></tr>`;
       }).join('')}</tbody></table>` +
-      (done < lineUci().length ? `<div class="stats-note">Reviewing moves… ${done}/${lineUci().length}</div>` : '');
+      (done < lineUci().length ? `<div class="stats-note">Reviewing moves… ${done}/${lineUci().length}</div>` : '') + keyMoments();
+    if (scrolled) el.querySelector('.moments').scrollTop = scrolled;
   }
 
   function renderReview() {
@@ -841,6 +898,7 @@
       glow.style.left = x * 100 / W + '%'; glow.style.top = y * 100 / H + '%';
       sqEl.appendChild(glow);
     }
+    renderArrows();
     // A big piece's circles are huge, each in the middle of the squares it would land on. Where it slides one square at a time they
     // are small, or they would cover each other.
     if (span > 1) {
@@ -1075,7 +1133,8 @@
     $('reviewBtn').disabled = !lineUci().length;
     $('pauseBtn').hidden = !w;
     $('stopBtn').hidden = !w && !practice && !solving;
-    $('stopBtn').title = solving ? 'Go back to the menu' : practice ? 'Clear the board and go back to the menu' : 'Stop the match and go back to the menu';
+    $('stopBtn').textContent = G.review ? '✓ Done' : '■ Stop';
+    $('stopBtn').title = G.review ? 'Go back to the result' : solving ? 'Go back to the menu' : practice ? 'Clear the board and go back to the menu' : 'Stop the match and go back to the menu';
     document.querySelector('.actions').classList.toggle('watching', w || practice);
     document.querySelector('.actions').classList.toggle('done', solving && !!G.over);
     $('nextBtn').textContent = solving ? 'Next puzzle ▶' : 'Next ▶';
@@ -1113,6 +1172,7 @@
 
   // ---------------- Game flow ----------------
   function newGame() {
+    dropReview();
     cancelEngine();
     botEngine.clear();
     G.gameId++;
@@ -1162,6 +1222,7 @@
   }
 
   function goToMenu() {
+    dropReview();
     cancelEngine();
     G.gameId++;
     resetReview(0);
@@ -1216,7 +1277,7 @@
     if (known && !known.failed) G.evalCp = sideAt(G.uci.length) === WHITE ? known.score : -known.score;
     const st = G.pos.status();
     G.over = st.over ? st : null;
-    G.awaitNext = !!G.over; // the final position stays up until Next is pressed
+    G.awaitNext = !!G.over && !G.review; // the final position stays up until Next is pressed
     if (G.over) { G.premoves = []; drag = null; }
     saveToHistory();
     if (G.over) recordMatchGame();
@@ -1372,7 +1433,7 @@
     }
     const st = G.pos.status();
     G.over = st.over ? st : null;
-    G.awaitNext = !!G.over; // the final position stays up until Next is pressed
+    G.awaitNext = !!G.over && !G.review; // the final position stays up until Next is pressed
     G.selected = -1; G.targets = []; G.hint = null;
     const prev = G.pos.stack[G.pos.stack.length - 1];
     G.lastMove = prev ? { from: C.moveFrom(prev.m), to: C.moveTo(prev.m) } : null;
@@ -1381,6 +1442,43 @@
     $('modal').hidden = true;
     render();
     requestReview();
+  }
+
+  // ---------------- Reviewing a game that just ended ----------------
+  // The board becomes a both-sides board with the whole game on it. G.review keeps what is needed to go back.
+  function startReview(ply = 0) {
+    if (both() || puzzling() || !G.over || !lineUci().length) return;
+    const { text, names } = writePgn(lineSan()), over = G.over, bots = [WHITE, BLACK].map(botIdxFor);
+    G.review = { mode: G.mode, over, watch: G.watch, histId: G.histId, uci: G.uci.slice(), san: G.san.slice(), analysis: G.analysis.slice(), marks: G.marks.slice() };
+    const end = over.winner === -1 ? `draw by ${over.reason}` : `${names[over.winner]} won by ${over.reason}`;
+    G.mode = 'both'; G.watch = null; G.histId = null; G.over = null; G.awaitNext = false; G.premoves = [];
+    G.pgn = { names: { [WHITE]: names[WHITE], [BLACK]: names[BLACK] }, elos: { [WHITE]: '', [BLACK]: '' }, result: over.result, plies: G.uci.length, end, event: '', text };
+    bots.forEach((i, c) => { if (i >= 0) G.pgn.elos[c] = String(BOTS[i].elo); });
+    $('modal').hidden = true;
+    const st = G.pos.status(); // over on the board too, unless someone resigned
+    G.over = st.over ? st : null;
+    if (ply === G.uci.length) render(); else goTo(ply);
+  }
+  // Puts the kind of game back that was reviewed.
+  function dropReview() {
+    if (!G.review) return null;
+    const back = G.review;
+    G.review = null; G.mode = back.mode;
+    return back;
+  }
+  // Back to the end of the game, as it was before the review.
+  function endReview() {
+    const same = lineUci().join(' ') === G.review.uci.join(' '), back = dropReview();
+    hidePromo();
+    if (!same) { resetReview(0); G.analysis = back.analysis; G.marks = back.marks; } // other moves were tried
+    Object.assign(G, { over: back.over, watch: back.watch, histId: back.histId, uci: back.uci, san: back.san, future: [], pgn: null, selected: -1, targets: [], hint: null, awaitNext: false });
+    G.pos = linePosition(gameLine(), G.uci.length);
+    G.lastMove = uciSquares(G.uci[G.uci.length - 1]);
+    const a = G.analysis[G.uci.length];
+    if (a && !a.failed) G.evalCp = sideAt(G.uci.length) === WHITE ? a.score : -a.score;
+    render();
+    requestReview();
+    showGameOver();
   }
 
   // ---------------- PGN import ----------------
@@ -2319,7 +2417,7 @@
     G.paused = !G.paused;
     updateStatus(); updateButtons();
   };
-  $('stopBtn').onclick = goToMenu;
+  $('stopBtn').onclick = () => { if (G.review) endReview(); else goToMenu(); };
   $('solveBtn').onclick = showSolution;
   document.querySelectorAll('#puzzleMeter button').forEach(b => {
     b.onclick = () => { puzzle.level = b.dataset.level; store.set('puzzleLevel', puzzle.level); renderPuzzles(); };
@@ -2394,7 +2492,18 @@
     const mv = e.target.closest('.mv[data-ply]');
     if (mv) goTo(+mv.dataset.ply);
   });
-  $('modalMenu').onclick = () => { if (online()) leaveParty(); goToMenu(); };
+  $('modalMenu').onclick = () => { dropReview(); if (online()) leaveParty(); goToMenu(); };
+  $('modalReview').onclick = () => startReview();
+  // Opens the game at a move, from the key moments or the button that jumps to the next one.
+  const goToMoment = e => {
+    const btn = e.target.closest('[data-go]');
+    if (!btn) return;
+    if (!both()) { startReview(+btn.dataset.go); return; }
+    $('modal').hidden = true;
+    goTo(+btn.dataset.go);
+  };
+  $('modalStats').addEventListener('click', goToMoment);
+  $('coach').addEventListener('click', goToMoment);
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') { $('modal').hidden = true; $('themePop').hidden = true; if (!clip.job) closeClip(); closeBotMaker(); closeHistory(); $('matchModal').hidden = true; deselect(); clearPremoves(); }
     const typing = /^(TEXTAREA|INPUT|SELECT)$/.test((e.target && e.target.tagName) || '');
@@ -2698,7 +2807,10 @@
   const myName = () => cleanName(store.get('partyName', ''));
   const say = m => { if (party.link) party.link.send(m); };
   const meetFriend = n => { const name = cleanName(n) || NOBODY.name; party.friend = Object.assign({ name, opts: {} }, faceOf(name)); };
-  const resigned = () => !!G.over && G.over.reason === 'resignation';
+  // How the party's game ended and its moves, also while you step through it in a review.
+  const ended = () => (G.review ? G.review.over : G.over);
+  const played = () => (G.review ? G.review.uci : G.uci);
+  const resigned = () => !!ended() && ended().reason === 'resignation';
 
   function endParty(err = '') {
     if (party.link) party.link.close();
@@ -2747,7 +2859,7 @@
 
   // The other player is gone for good. Closing the app in the middle of a game gives it away; a lost connection doesn't.
   function friendLeft(how) {
-    const playing = G.started && !G.over, name = party.friend.name;
+    const playing = G.started && !ended(), name = party.friend.name;
     endParty(playing || G.started ? '' : `${name} left the party.`);
     party.gone = how === 'left' ? `${name} left.` : `Lost the connection to ${name}.`;
     if (playing && how === 'left') endGame(G.playerColor, 'the other player leaving');
@@ -2763,15 +2875,15 @@
     party.mine = party.theirs = false;
     newGame();
   }
-  const sendState = () => say({ t: 'state', v: RULES, name: myName(), game: party.game, fen: party.fen, white: party.color === WHITE, moves: G.uci,
-    resigned: resigned() ? G.over.winner ^ 1 : null, again: party.mine });
+  const sendState = () => say({ t: 'state', v: RULES, name: myName(), game: party.game, fen: party.fen, white: party.color === WHITE, moves: played(),
+    resigned: resigned() ? ended().winner ^ 1 : null, again: party.mine });
 
   // The move a text stands for in this position, or 0 if it isn't a legal one.
   const readMove = u => (typeof u === 'string' && /^[a-z]\d{1,2}[a-z]\d{1,2}[a-z]?$/.test(u) ? G.pos.legalMoves().find(m => G.pos.E.toUci(m) === u) || 0 : 0);
   // Plays the moves of a game this app hasn't seen yet. False if they don't fit.
   function catchUp(moves) {
-    if (!Array.isArray(moves) || moves.length < G.uci.length || G.uci.some((u, i) => u !== moves[i])) return false;
-    while (G.uci.length < moves.length) {
+    if (!Array.isArray(moves) || moves.length < played().length || played().some((u, i) => u !== moves[i])) return false;
+    while (played().length < moves.length) {
       const m = !G.over && readMove(moves[G.uci.length]);
       if (!m) return false;
       party.quiet = true;
@@ -2788,7 +2900,7 @@
       if (!catchUp(s.moves)) return false;
     }
     party.theirs = !!s.again;
-    if (!G.over && (s.resigned === WHITE || s.resigned === BLACK)) endGame(s.resigned ^ 1, 'resignation');
+    if (!ended() && (s.resigned === WHITE || s.resigned === BLACK)) endGame(s.resigned ^ 1, 'resignation');
     return true;
   }
 
@@ -2823,12 +2935,12 @@
     }
     if (party.phase !== 'on' || m.game !== party.game) return;
     if (m.t === 'move') {
-      const move = m.ply === G.uci.length && !G.over && G.pos.side !== party.color && readMove(m.uci);
+      const move = m.ply === played().length && !ended() && G.pos.side !== party.color && readMove(m.uci);
       if (move) applyMove(move);
       else if (party.host) sendState();
     } else if (m.t === 'resign') {
-      if (!G.over) endGame(party.color, 'resignation');
-    } else if (m.t === 'again' && G.over) {
+      if (!ended()) endGame(party.color, 'resignation');
+    } else if (m.t === 'again' && ended()) {
       party.theirs = true;
       nextRound();
     }
