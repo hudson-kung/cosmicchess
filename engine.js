@@ -18,8 +18,7 @@ function CosmicChessModule(wide, high, shared) {
   // Mega pieces stand on 2 by 2 squares and super pieces on 4 by 4. They move all at once, take everything they land on, and are
   // taken whole by a capture on any of their squares. The bottom left square holds the piece's code and gives its place in moves.
   // The others hold a part code, counted from there to the right and then up: 9 + 1 to 3 for a mega piece, 32 + 1 to 15 for a super one.
-  // MEGA is the mega knight. It jumps 12 squares one way and 4 to the side, over anything, and never less. Boards without room
-  // for that, less than 14 squares long or 6 wide (either way round), have it jump 4 and 2 instead: a knight's move at its own size.
+  // MEGA is the mega knight. It makes a knight's move at its own size: 4 squares one way and 2 to the side, over anything.
   // Mega bishops, rooks and queens slide like the small ones, one square at a time, until they land on something. A mega king
   // slides at most 2 squares. It is a king like any other, in check when any of its squares is attacked, but it can't castle.
   // Mega and super pawns go their own length forward, or twice that when they still stand on their second row, and take diagonally,
@@ -95,8 +94,7 @@ function CosmicChessModule(wide, high, shared) {
     RIDER_RAYS[sq] = KN_OFF.map(line);
   }
 
-  const [FAR, ASIDE] = Math.max(W, H) >= 14 && Math.min(W, H) >= 6 ? [12, 4] : [4, 2];
-  const BIG_OFF = KN_OFF.map(offset => offset.map(d => Math.sign(d) * (Math.abs(d) === 2 ? FAR : ASIDE)));
+  const BIG_OFF = KN_OFF.map(offset => offset.map(d => d * 2));
   const fits = (r, c, n = 2) => r >= n - 1 && r < H && c >= 0 && c <= W - n; // is there room for a piece `n` wide?
   for (let sq = 0; sq < N; sq++) {
     const r = ROW[sq], c = COL[sq];
@@ -679,7 +677,7 @@ function CosmicChessModule(wide, high, shared) {
   // The big ones are what they turned out to be worth in games between bots, not the points the app counts for them: bots that
   // believe those give up too much for a big piece and lose far more games.
   const SPARE_KING = 400; // worth of a king that can be captured
-  const BIG_VAL = { [MEGA]: FAR === 12 ? 1200 : 600, [MEGA_PAWN]: 400, [MEGA_BISHOP]: 300, [MEGA_ROOK]: 400, [MEGA_QUEEN]: 600, [SUPER_PAWN]: 250 };
+  const BIG_VAL = { [MEGA]: 600, [MEGA_PAWN]: 400, [MEGA_BISHOP]: 300, [MEGA_ROOK]: 400, [MEGA_QUEEN]: 600, [SUPER_PAWN]: 250 };
   const values = (list, king, more = {}) => { const all = [...list, ...new Array(TYPES - list.length).fill(0)]; Object.assign(all, BIG_VAL, more); all[KING] = all[MEGA_KING] = king; return all; };
   const VAL = values([0, 100, 320, 330, 500, 900, 0, 1300, 500], 0);
   const VICTIM = values(VAL.slice(0, MEGA), SPARE_KING);

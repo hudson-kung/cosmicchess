@@ -106,8 +106,7 @@ const CosmicClip = (() => {
     if (isMega(piece)) { // everything it would land on
       const n = spanOf(piece), slides = { 14: diagonal, 15: straight, 16: straight.concat(diagonal), 17: straight.concat(diagonal) }[type], self = bodyOf(board, at, W);
       const step = Math.min(n, color ? H - 1 - row : row - n + 1) * (color ? 1 : -1);
-      const [far, aside] = Math.max(W, H) >= 14 && Math.min(W, H) >= 6 ? [12, 4] : [4, 2]; // a mega knight's jump
-      for (const [dr, dc] of slides || (type === MEGA ? jumps.map(jump => jump.map(d => Math.sign(d) * (Math.abs(d) === 2 ? far : aside))) : step ? [[step, n], [step, -n]] : [])) {
+      for (const [dr, dc] of slides || (type === MEGA ? jumps.map(jump => jump.map(d => d * 2)) : step ? [[step, n], [step, -n]] : [])) {
         const path = [at];
         for (let i = 1; i <= (type === 17 ? 2 : slides ? Infinity : 1); i++) {
           const r = row + dr * i, c = col + dc * i;
