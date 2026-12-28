@@ -21,7 +21,7 @@ function CosmicChessModule(wide, high, shared) {
   // MEGA is the mega knight. It makes a knight's move at its own size: 4 squares one way and 2 to the side, over anything.
   // Mega bishops, rooks and queens slide like the small ones, one square at a time, until they land on something. A mega king
   // slides at most 2 squares. It is a king like any other, in check when any of its squares is attacked, but it can't castle.
-  // Mega and super pawns go their own length forward, or twice that when they still stand on their second row, and take diagonally,
+  // Mega and super pawns go their own length forward, or twice that when they still stand on the first two rows of their own size, and take diagonally,
   // their own length forward and to the side. With fewer rows left they go as far as those. On the last row they turn into a piece
   // on each square there.
   const MEGA = 9, MEGA_PAWN = 13, MEGA_BISHOP = 14, MEGA_ROOK = 15, MEGA_QUEEN = 16, MEGA_KING = 17, SUPER_PAWN = 18, SUPER_PART = 32;
@@ -111,7 +111,7 @@ function CosmicChessModule(wide, high, shared) {
     if (known) return known;
     const r = ROW[sq], c = COL[sq], dir = color === WHITE ? -1 : 1, room = color === WHITE ? r - n + 1 : H - 1 - r, plan = { room, steps: [], takes: [] };
     if (room) {
-      const front = color === WHITE ? r - n + 1 : r, step = Math.min(n, room), first = color === WHITE ? r >= H - 2 : r <= n;
+      const front = color === WHITE ? r - n + 1 : r, step = Math.min(n, room), first = color === WHITE ? r >= H - 1 - n : r < 2 * n;
       for (const far of first && room > 2 * n ? [step, 2 * n] : [step]) {
         const path = [];
         for (let i = 1; i <= far; i++) for (let j = 0; j < n; j++) path.push((front + dir * i) * W + c + j);
