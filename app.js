@@ -263,13 +263,17 @@
   const botKey = b => (b.custom ? 'Custom' : b.rival ? 'rival' : b.mine ? `mine:${b.id}` : b.name); // how a choice of bot is remembered
   const BOT_COLORS = ['#e0567a', '#3f8efc', '#2fa66a', '#d9822b', '#9b5de5', '#1f9fb5', '#c2477f', '#6a7bff'];
   const RATING = /^-?\d{1,6}$/;
-  function myBot({ id, name, base, shown }) {
-    const real = REAL_BOTS.find(b => b.name === base);
+  // The initials and colour that stand in for a picture.
+  function faceOf(name) {
     const words = name.split(/\s+/), letters = w => Array.from(w);
     const initials = (words.length > 1 ? (letters(words[0])[0] + letters(words[words.length - 1])[0]).toUpperCase() : letters(name).slice(0, 2).join(''));
     const sum = Array.from(name).reduce((n, ch) => n * 31 + ch.codePointAt(0) >>> 0, 7);
+    return { initials, color: BOT_COLORS[sum % BOT_COLORS.length] };
+  }
+  function myBot({ id, name, base, shown }) {
+    const real = REAL_BOTS.find(b => b.name === base);
     const own = RATING.test(String(shown ?? '')) ? +shown : null;
-    return { mine: true, id, name, base, shown: own, initials, color: BOT_COLORS[sum % BOT_COLORS.length],
+    return { mine: true, id, name, base, shown: own, ...faceOf(name),
       level: real.level, elo: own ?? real.elo, super: real.super, desc: `Plays like ${base}.`, opts: real.opts };
   }
   {
@@ -716,9 +720,11 @@
   const both = () => G.mode === 'both';
   // Matchmaking: a row of games against bots that get harder when you win and easier when you lose.
   const matching = () => G.mode === 'match';
-  // The bot you play against in a normal game or in matchmaking.
-  const foe = () => (matching() ? RIVAL : BOTS[G.botIdx]);
-  const playerTurn = () => !G.watch && G.started && !G.over && !G.thinking && (both() || G.pos.side === G.playerColor);
+  // A party: a game against a friend on another computer.
+  const online = () => G.mode === 'party';
+  // Who you play against: a bot, or in a party your friend.
+  const foe = () => (online() ? party.friend : matching() ? RIVAL : BOTS[G.botIdx]);
+  const playerTurn = () => !G.watch && G.started && !G.over && !G.thinking && (both() || G.pos.side === G.playerColor) && (!online() || party.phase === 'on');
   const colorWord = c => (c === WHITE ? 'White' : 'Black');
   const botByName = name => {
     const i = BOTS.findIndex(b => botKey(b) === name);
@@ -727,9 +733,9 @@
   // The bots of a bot-vs-bot match: the running match, or the picks shown on the setup screen.
   const watchBots = () => G.watch || (!G.started && G.mode === 'watch'
     ? { [WHITE]: botByName(G.watchPick.w), [BLACK]: botByName(G.watchPick.b) } : null);
-  // Index of the bot playing `color`, or -1 when that side is you.
+  // Index of the bot playing `color`, or -1 when that side is a person.
   const botIdxFor = color => {
-    if (both()) return -1;
+    if (both() || online()) return -1;
     const w = watchBots();
     if (w) return w[color];
     return color === G.playerColor ? -1 : BOTS.indexOf(foe());
@@ -747,7 +753,7 @@
   // Name of whoever plays `color`; in bot vs bot the colour is added so Pip vs Pip stays clear.
   const sideName = color => {
     const i = botIdxFor(color);
-    if (i < 0) return both() ? (G.pgn ? G.pgn.names[color] : colorWord(color)) : 'You';
+    if (i < 0) return both() ? (G.pgn ? G.pgn.names[color] : colorWord(color)) : online() && color !== G.playerColor ? party.friend.name : 'You';
     return G.watch ? `${botLabel(BOTS[i])} (${colorWord(color)})` : BOTS[i].name;
   };
   const WATCH_DELAY = { slow: 1800, normal: 700, fast: 150 };
@@ -877,6 +883,9 @@
         av.textContent = n.replace(/[^A-Za-z0-9]/g, '').slice(0, 2) || '?';
         name.innerHTML = `<span class="bot-name">${escapeHtml(n)}</span>${elo ? ` <span class="rating" title="Rating">${escapeHtml(elo)}</span>` : ''}` +
           ` <small>${color === WHITE ? 'White' : 'Black'}</small>`;
+      } else if (online() && color !== G.playerColor) {
+        setAvatar(av, party.friend);
+        name.innerHTML = `<span class="bot-name">${escapeHtml(party.friend.name)}</span> <small>${color === WHITE ? 'White' : 'Black'}</small>`;
       } else if (isPlayer) {
         av.className = 'avatar you'; av.style.background = ''; av.textContent = 'You';
         name.innerHTML = `You <small>${color === WHITE ? 'White' : 'Black'}</small>`;
@@ -894,7 +903,7 @@
     const thinker = watchBots() ? G.pos.side : botColor();
     const botBar = bottomColor === thinker ? $('bottomBar') : $('topBar');
     if (th.parentElement !== botBar) botBar.appendChild(th);
-    th.classList.toggle('on', G.thinking);
+    th.classList.toggle('on', G.thinking || (online() && G.started && !G.over && party.phase === 'on' && G.pos.side !== G.playerColor));
   }
 
   function countPieces(board) {
@@ -977,6 +986,7 @@
     if (!G.started) {
       return setStatus(G.mode === 'watch' ? 'Pick two bots and press Start match.'
         : both() ? 'Press Start board to move for both sides.'
+        : online() ? (party.phase === 'idle' ? 'Open a party, or join one with a code.' : 'Waiting for the other player.')
         : matching() ? (matchOn() ? 'Your next opponent is waiting.' : 'Pick how many games and press Find a match.') : 'Pick a bot and press New game.');
     }
     if (both()) {
@@ -998,8 +1008,9 @@
     if (G.over) {
       const msg = G.over.winner === -1 ? `Draw by ${G.over.reason}.`
         : G.over.winner === G.playerColor ? `You win by ${G.over.reason}!` : `${bot.name} wins by ${G.over.reason}.`;
-      return setStatus(msg, G.over.winner === G.playerColor ? 'good' : G.over.winner === -1 ? '' : 'alert');
+      return setStatus(msg + (online() && partyNews() ? ' ' + partyNews() : ''), G.over.winner === G.playerColor ? 'good' : G.over.winner === -1 ? '' : 'alert');
     }
+    if (online() && party.phase !== 'on') return setStatus(partyNews(), 'alert');
     const check = G.pos.inCheck();
     if (G.thinking) return setStatus(`${bot.name} is thinking…${note}`);
     if (G.pos.side === G.playerColor) return setStatus((check ? 'You are in check!' : 'Your move.') + note, check ? 'alert' : '');
@@ -1015,10 +1026,11 @@
     // Bot vs bot: Undo, Hint and Resign make way for Pause and Stop.
     // Both sides: no Resign or Pause; Stop goes back to the menu.
     const w = !!G.watch, practice = both() && G.started;
-    // Matchmaking: no Hint or Undo, so the estimate is about you.
-    $('hintBtn').hidden = w || matching();
-    $('undoBtn').hidden = w || practice || matching(); // ◀ steps back instead
+    // Matchmaking: no Hint or Undo, so the estimate is about you. None in a party either.
+    $('hintBtn').hidden = w || matching() || online();
+    $('undoBtn').hidden = w || practice || matching() || online(); // ◀ steps back instead
     $('resignBtn').hidden = w || practice;
+    if (Date.now() - resignArmed > 3000) $('resignBtn').textContent = resignWord();
     $('navRow').hidden = !practice;
     $('navFirst').disabled = $('navPrev').disabled = !G.uci.length;
     $('navNext').disabled = $('navLast').disabled = !G.future.length;
@@ -1027,7 +1039,7 @@
     $('stopBtn').hidden = !w && !practice;
     $('stopBtn').title = practice ? 'Clear the board and go back to the menu' : 'Stop the match and go back to the menu';
     document.querySelector('.actions').classList.toggle('watching', w || practice);
-    document.querySelector('.actions').classList.toggle('matching', matching());
+    document.querySelector('.actions').classList.toggle('matching', matching() || online());
     $('nextBtn').hidden = !(G.over && G.awaitNext);
     $('pgnCopyBtn').hidden = !(G.started && lineUci().length);
     document.querySelectorAll('.pgn-out').forEach(x => x.remove()); // left from an earlier position
@@ -1041,7 +1053,7 @@
     $('setupCard').hidden = inGame || !!G.edit;
     $('editCard').hidden = !G.edit;
     $('playCard').hidden = !!G.edit;
-    $('boardTools').hidden = inGame || !!G.edit || matching();
+    $('boardTools').hidden = inGame || !!G.edit || matching() || (online() && party.phase !== 'idle');
     $('defaultBoardBtn').disabled = !G.customFen;
     document.body.classList.toggle('in-game', inGame);
     renderSquares();
@@ -1054,6 +1066,7 @@
     updateButtons();
     renderMatchBar();
     renderMatchSetup();
+    renderParty();
   }
 
   // ---------------- Game flow ----------------
@@ -1074,12 +1087,15 @@
       G.watch = null;
       if (!matchOn()) startMatch();
       seatRival();
+    } else if (online()) {
+      G.watch = null;
+      G.playerColor = party.color;
     } else {
       G.watch = null;
       const choice = G.colorChoice === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : G.colorChoice;
       G.playerColor = choice === 'w' ? WHITE : BLACK;
     }
-    G.startFen = boardFen();
+    G.startFen = online() ? party.fen : boardFen();
     G.pos = C.position(G.startFen);
     G.uci = []; G.san = []; G.future = []; G.pgn = null;
     G.over = null; G.started = true; G.startedAt = new Date(); G.userFlip = false; G.standIn = '';
@@ -1095,7 +1111,7 @@
   // Which way round the board is on the menu.
   function menuColor() {
     if (matching()) seatRival();
-    else if (G.mode !== 'play') G.playerColor = WHITE;
+    else if (G.mode !== 'play' && !online()) G.playerColor = WHITE;
     else if (G.colorChoice !== 'r') G.playerColor = G.colorChoice === 'w' ? WHITE : BLACK;
   }
 
@@ -1131,6 +1147,7 @@
     const legal = G.pos.legalMoves();
     const san = G.pos.san(m, legal);
     const from = C.moveFrom(m), to = C.moveTo(m), flags = C.moveFlags(m);
+    if (online() && !party.quiet && G.pos.side === G.playerColor) say({ t: 'move', game: party.game, ply: G.uci.length, uci: G.pos.E.toUci(m) });
     const anim = new Map([[to, from]]);
     if (flags & C.F_CASTLE) {
       const [at, rook] = castledRook(G.pos, from, to);
@@ -1210,13 +1227,15 @@
       $('modalTitle').textContent = won ? 'You win!' : draw ? 'Draw' : `${bot.name} wins`;
     }
     $('modalText').textContent = `${G.over.result} · ${G.over.reason[0].toUpperCase() + G.over.reason.slice(1)}`;
+    $('modalAgain').disabled = false;
     renderMatchNews();
+    renderRematch();
     $('modal').hidden = false;
     renderStats();
   }
 
   function undo() {
-    if (matching()) return;
+    if (matching() || online()) return;
     if (both()) { goTo(G.uci.length - 1); return; }
     if ($('undoBtn').disabled) return;
     cancelEngine();
@@ -1244,17 +1263,28 @@
   }
 
   let resignArmed = 0;
+  // Without a connection there is nobody to resign to: the game is left unfinished.
+  const resignWord = () => (online() && G.started && party.phase !== 'on' ? '⚑ Leave' : '⚑ Resign');
   function resign() {
     if (!G.started || G.over) return;
     if (Date.now() - resignArmed > 3000) {
       resignArmed = Date.now();
       $('resignBtn').textContent = 'Sure?';
-      setTimeout(() => { $('resignBtn').textContent = '⚑ Resign'; }, 3000);
+      setTimeout(() => { $('resignBtn').textContent = resignWord(); }, 3000);
       return;
     }
-    $('resignBtn').textContent = '⚑ Resign';
+    resignArmed = 0;
+    $('resignBtn').textContent = resignWord();
+    if (online() && party.phase !== 'on') { leaveParty(); goToMenu(); return; }
+    if (online()) say({ t: 'resign', game: party.game });
+    endGame(botColor(), 'resignation');
+  }
+  // Ends the game other than by a move on the board.
+  function endGame(winner, reason) {
     cancelEngine();
-    G.over = { over: true, winner: botColor(), result: botColor() === WHITE ? '1-0' : '0-1', reason: 'resignation' };
+    hidePromo();
+    G.selected = -1; G.targets = [];
+    G.over = { over: true, winner, result: winner === WHITE ? '1-0' : '0-1', reason };
     G.awaitNext = false;
     saveToHistory();
     recordMatchGame();
@@ -1393,6 +1423,7 @@
 
   function showReview() {
     if (!lineUci().length) return;
+    $('modalAgain').disabled = false;
     G.modalCloses = true;
     $('modalIcon').textContent = '📊';
     $('modalTitle').textContent = 'Game review';
@@ -1408,7 +1439,7 @@
   }
 
   function hint() {
-    if (!playerTurn() || matching()) return;
+    if (!playerTurn() || matching() || online()) return;
     setStatus('Finding a good move…');
     $('hintBtn').disabled = true;
     const ply = G.uci.length;
@@ -1514,7 +1545,7 @@
   }
 
   function openEditor() {
-    if ((G.started && !G.over) || matching()) return;
+    if ((G.started && !G.over) || matching() || party.phase !== 'idle') return;
     goToMenu(); // leave a finished game's board behind
     const p = C.position(boardFen());
     // `made` is the board as you last left it by hand: a new size is always worked out from that one, so going smaller and back loses nothing.
@@ -1533,7 +1564,7 @@
     goToMenu();
   }
   function resetBoard() {
-    if (G.started && !G.over) return;
+    if ((G.started && !G.over) || party.phase !== 'idle') return;
     saveCustomFen(C.START_FEN);
     goToMenu();
   }
@@ -1849,24 +1880,25 @@
 
   // Setup screen: "You vs bot" shows the bot list and colour choice; "Bot vs bot" shows two bot pickers.
   function renderSetup() {
-    const watch = G.mode === 'watch', practice = both(), match = matching();
+    const watch = G.mode === 'watch', practice = both(), match = matching(), friend = online();
     document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('active', b.dataset.mode === G.mode));
     document.querySelectorAll('#speedSeg button').forEach(b => b.classList.toggle('active', b.dataset.speed === G.speed));
-    $('setupTitle').textContent = watch ? 'Choose the bots' : practice ? 'Play both sides' : match ? 'Matchmaking' : 'Choose your opponent';
-    $('bots').hidden = watch || practice || match;
-    $('newBotBtn').hidden = practice || match;
+    $('setupTitle').textContent = watch ? 'Choose the bots' : practice ? 'Play both sides' : match ? 'Matchmaking' : friend ? 'Play with a friend' : 'Choose your opponent';
+    $('bots').hidden = watch || practice || match || friend;
+    $('newBotBtn').hidden = practice || match || friend;
     $('watchBox').hidden = !watch;
     $('bothNote').hidden = !practice;
     $('pgnBox').hidden = !practice;
     $('playAsBox').hidden = watch || practice || match;
     $('newGameBtn').textContent = watch ? 'Start match' : practice ? 'Start board' : 'New game';
     renderMatchSetup();
+    renderParty();
     const opts = BOTS.filter(b => !b.rival).map(b => `<option value="${botKey(b)}">${b.custom ? 'Custom bot' : escapeHtml(b.name)} · ${b.elo}</option>`).join('');
     for (const [id, key] of [['whiteBotSel', 'w'], ['blackBotSel', 'b']]) {
       $(id).innerHTML = opts;
       $(id).value = botKey(BOTS[botByName(G.watchPick[key])]);
     }
-    const usesCustom = watch ? [G.watchPick.w, G.watchPick.b].includes('Custom') : !practice && !match && BOTS[G.botIdx].custom;
+    const usesCustom = watch ? [G.watchPick.w, G.watchPick.b].includes('Custom') : !practice && !match && !friend && BOTS[G.botIdx].custom;
     $('eloBox').hidden = !usesCustom;
   }
   // ---- Making your own bots ----
@@ -1967,7 +1999,8 @@
   };
   document.querySelectorAll('#modeSeg button').forEach(b => {
     b.onclick = () => {
-      if (G.started && !G.over) return;
+      if ((G.started && !G.over) || party.phase !== 'idle') return;
+      leaveParty();
       G.mode = b.dataset.mode;
       store.set('mode', G.mode);
       goToMenu(); // leave a finished game's board behind
@@ -2031,14 +2064,14 @@
     $('fsBtn').textContent = document.fullscreenElement ? '⤡ Exit fullscreen' : '⛶ Fullscreen';
   });
 
-  $('newGameBtn').onclick = newGame;
+  $('newGameBtn').onclick = () => { if (!online()) newGame(); else if (party.phase === 'on') askRematch(); else if (party.phase === 'idle') openParty(); };
   $('nextBtn').onclick = () => { G.awaitNext = false; render(); showGameOver(); };
   $('undoBtn').onclick = undo;
   $('hintBtn').onclick = hint;
   $('resignBtn').onclick = resign;
   $('flipBtn').onclick = () => { G.userFlip = !G.userFlip; render(); };
   // End-of-game buttons: Rematch = same bot and colour setting again; Menu = back to the picker.
-  $('modalAgain').onclick = () => { if (G.modalCloses) $('modal').hidden = true; else if (matching() && !matchOn()) showMatchResult(); else newGame(); };
+  $('modalAgain').onclick = () => { if (G.modalCloses) $('modal').hidden = true; else if (matching() && !matchOn()) showMatchResult(); else if (online()) askRematch(); else newGame(); };
   $('navFirst').onclick = () => goTo(0);
   $('navPrev').onclick = () => goTo(G.uci.length - 1);
   $('navNext').onclick = () => goTo(G.uci.length + 1);
@@ -2049,7 +2082,7 @@
     const mv = e.target.closest('.mv[data-ply]');
     if (mv) goTo(+mv.dataset.ply);
   });
-  $('modalMenu').onclick = goToMenu;
+  $('modalMenu').onclick = () => { if (online()) leaveParty(); goToMenu(); };
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') { $('modal').hidden = true; $('themePop').hidden = true; if (!clip.job) closeClip(); closeBotMaker(); closeHistory(); $('matchModal').hidden = true; deselect(); }
     const typing = /^(TEXTAREA|INPUT|SELECT)$/.test((e.target && e.target.tagName) || '');
@@ -2130,7 +2163,7 @@
     const end = G.future.length ? linePosition(gameLine(), sans.length).status() : G.over;
     const over = end && end.over ? end : null;
     const d = G.startedAt || new Date(), two = n => String(n).padStart(2, '0');
-    const names = bots.map((i, c) => (G.pgn ? G.pgn.names[c] : i >= 0 ? botLabel(BOTS[i]) : both() ? colorWord(c) : 'You'));
+    const names = bots.map((i, c) => (G.pgn ? G.pgn.names[c] : i >= 0 ? botLabel(BOTS[i]) : both() ? colorWord(c) : online() && c !== G.playerColor ? party.friend.name : 'You'));
     const tags = { Event: 'Cosmic Chess', Site: 'Cosmic Chess', Date: `${d.getFullYear()}.${two(d.getMonth() + 1)}.${two(d.getDate())}`, Round: '-',
       White: names[WHITE], Black: names[BLACK], Result: !over ? '*' : over.winner === -1 ? '1/2-1/2' : over.result };
     if (G.pgn) for (const c of [WHITE, BLACK]) if (G.pgn.elos[c]) tags[colorWord(c) + 'Elo'] = G.pgn.elos[c];
@@ -2336,6 +2369,224 @@
   };
   $('matchMenu').onclick = () => { $('matchModal').hidden = true; goToMenu(); renderSetup(); };
   $('matchAgain').onclick = () => { $('matchModal').hidden = true; newGame(); };
+
+  // ---------------- Party: a game against a friend online ----------------
+  // Whoever opens the party hosts it: their app deals the colours and the board, and its record of the game counts
+  // when the two differ. Everything the other app sends is checked before it is used.
+  // Messages: hello (joining), state (the whole game, from the host), move, resign and again (a rematch).
+  const RULES = 1; // both apps need the same number: raise it whenever a piece starts to move differently
+  const NOBODY = { name: 'Your friend', initials: '?', color: '#4a4f86', opts: {} };
+  const party = {
+    phase: 'idle', // idle, opening, waiting, joining, on, or lost while the other player is trying to come back
+    host: false, code: '', link: null, friend: NOBODY,
+    game: 0, color: WHITE, fen: '', mine: false, theirs: false, // mine, theirs: who asked for a rematch
+    gone: '', err: '', // why the party ended, for a game still on screen and for the menu
+  };
+  const cleanName = n => (typeof n === 'string' ? Array.from(n.replace(/[\p{Cc}\p{Bidi_C}]/gu, ' ').replace(/\s+/g, ' ').trim()).slice(0, 20).join('') : '');
+  const myName = () => cleanName(store.get('partyName', ''));
+  const say = m => { if (party.link) party.link.send(m); };
+  const meetFriend = n => { const name = cleanName(n) || NOBODY.name; party.friend = Object.assign({ name, opts: {} }, faceOf(name)); };
+  const resigned = () => !!G.over && G.over.reason === 'resignation';
+
+  function endParty(err = '') {
+    if (party.link) party.link.close();
+    Object.assign(party, { phase: 'idle', link: null, game: 0, mine: false, theirs: false, err });
+  }
+  // You leave, from the menu, the end of a game or by closing the app.
+  function leaveParty() {
+    endParty(); // closing the connection tells the other player
+    party.friend = NOBODY; party.gone = '';
+  }
+  const PARTY_FAILS = {
+    offline: 'Can\'t reach the party servers. Check your internet connection and try again.',
+    nobody: 'No open party has that code. Check it with your friend, who has to keep their party open.',
+    full: 'That party already has two players.',
+  };
+
+  // What the connection does to a party, for host and guest alike.
+  const partyCalls = own => Object.assign({
+    ready() { party.phase = 'waiting'; render(); },
+    up() {},
+    down() { if (party.phase === 'on') { party.phase = 'lost'; render(); renderRematch(); } },
+    back() { if (party.phase === 'lost') { party.phase = 'on'; render(); renderRematch(); } },
+    message: hear,
+    left() { if (party.game) friendLeft('left'); else { endParty('Your friend left the party.'); render(); } },
+    fail(why) { if (party.game) friendLeft('lost'); else { endParty(PARTY_FAILS[why] || PARTY_FAILS.offline); render(); } },
+  }, own);
+
+  function openParty() {
+    leaveParty();
+    goToMenu();
+    Object.assign(party, { phase: 'opening', host: true, code: CosmicNet.newCode() });
+    party.link = CosmicNet.host(party.code, partyCalls({})); // the other player says hello first
+    render();
+  }
+
+  function joinParty() {
+    if (party.phase !== 'idle') return;
+    const code = CosmicNet.readCode($('partyCode').value);
+    if (!code) { party.err = `A party code has ${CosmicNet.CODE_LENGTH} letters and numbers.`; renderParty(); $('partyCode').focus(); return; }
+    leaveParty();
+    goToMenu();
+    Object.assign(party, { phase: 'joining', host: false, code });
+    party.link = CosmicNet.join(code, partyCalls({ up() { say({ t: 'hello', v: RULES, name: myName() }); } }));
+    render();
+  }
+
+  // The other player is gone for good. Closing the app in the middle of a game gives it away; a lost connection doesn't.
+  function friendLeft(how) {
+    const playing = G.started && !G.over, name = party.friend.name;
+    endParty(playing || G.started ? '' : `${name} left the party.`);
+    party.gone = how === 'left' ? `${name} left.` : `Lost the connection to ${name}.`;
+    if (playing && how === 'left') endGame(G.playerColor, 'the other player leaving');
+    else render();
+    renderRematch();
+  }
+
+  function dealGame() { // host: a new game, with the colours swapped after the first
+    const first = !party.game;
+    party.game++;
+    party.color = !first ? party.color ^ 1 : (G.colorChoice === 'r' ? Math.random() < 0.5 : G.colorChoice === 'w') ? WHITE : BLACK;
+    if (first) party.fen = boardFen();
+    party.mine = party.theirs = false;
+    newGame();
+  }
+  const sendState = () => say({ t: 'state', v: RULES, name: myName(), game: party.game, fen: party.fen, white: party.color === WHITE, moves: G.uci,
+    resigned: resigned() ? G.over.winner ^ 1 : null, again: party.mine });
+
+  // The move a text stands for in this position, or 0 if it isn't a legal one.
+  const readMove = u => (typeof u === 'string' && /^[a-z]\d{1,2}[a-z]\d{1,2}[a-z]?$/.test(u) ? G.pos.legalMoves().find(m => G.pos.E.toUci(m) === u) || 0 : 0);
+  // Plays the moves of a game this app hasn't seen yet. False if they don't fit.
+  function catchUp(moves) {
+    if (!Array.isArray(moves) || moves.length < G.uci.length || G.uci.some((u, i) => u !== moves[i])) return false;
+    while (G.uci.length < moves.length) {
+      const m = !G.over && readMove(moves[G.uci.length]);
+      if (!m) return false;
+      party.quiet = true;
+      try { applyMove(m); } finally { party.quiet = false; }
+    }
+    return true;
+  }
+  function takeState(s) { // guest
+    if (!Number.isInteger(s.game) || s.game < 1 || typeof s.fen !== 'string' || s.fen.length > 2000 || boardProblem(s.fen)) return false;
+    const color = s.white ? BLACK : WHITE;
+    if (s.game !== party.game || s.fen !== party.fen || color !== party.color || !catchUp(s.moves)) {
+      Object.assign(party, { game: s.game, fen: s.fen, color, mine: false, theirs: false });
+      newGame();
+      if (!catchUp(s.moves)) return false;
+    }
+    party.theirs = !!s.again;
+    if (!G.over && (s.resigned === WHITE || s.resigned === BLACK)) endGame(s.resigned ^ 1, 'resignation');
+    return true;
+  }
+
+  function hear(m) {
+    if ((m.t === 'hello' || m.t === 'state') && m.v !== RULES) {
+      if (party.host) { // the other app then sees it too, and leaves
+        const { link } = party;
+        sendState();
+        party.link = null;
+        setTimeout(() => link.close(), 3000);
+      }
+      leaveParty();
+      party.err = 'You and your friend have different versions of Cosmic Chess. Update both to the newest one.';
+      if (G.started) goToMenu(); else render();
+      return;
+    }
+    if (m.t === 'hello' && party.host) {
+      meetFriend(m.name);
+      party.phase = 'on';
+      if (!party.game) dealGame(); // otherwise they closed the app and came back to a game that is still going
+      party.theirs = false;
+      sendState();
+      render(); renderRematch();
+      return;
+    }
+    if (m.t === 'state' && !party.host) {
+      meetFriend(m.name);
+      party.phase = 'on';
+      if (!takeState(m)) { leaveParty(); party.err = 'The game your friend sent can\'t be read.'; goToMenu(); return; }
+      render(); renderRematch();
+      return;
+    }
+    if (party.phase !== 'on' || m.game !== party.game) return;
+    if (m.t === 'move') {
+      const move = m.ply === G.uci.length && !G.over && G.pos.side !== party.color && readMove(m.uci);
+      if (move) applyMove(move);
+      else if (party.host) sendState();
+    } else if (m.t === 'resign') {
+      if (!G.over) endGame(party.color, 'resignation');
+    } else if (m.t === 'again' && G.over) {
+      party.theirs = true;
+      nextRound();
+    }
+  }
+
+  function askRematch() {
+    if (party.phase !== 'on' || !G.over || party.mine) return;
+    party.mine = true;
+    say({ t: 'again', game: party.game });
+    nextRound();
+  }
+  function nextRound() { // starts once both want it; the guest waits for the host's new board
+    if (party.host && party.mine && party.theirs) { dealGame(); sendState(); return; }
+    updateStatus(); renderParty(); renderRematch();
+  }
+  // The end-of-game card's button and what it says about a rematch.
+  function renderRematch() {
+    if (!online()) return;
+    $('modalAgain').textContent = party.mine && party.phase !== 'idle' ? 'Waiting…' : 'Rematch';
+    $('modalAgain').disabled = party.mine || party.phase !== 'on';
+    const news = partyNews();
+    $('modalMatch').hidden = !news;
+    $('modalMatch').textContent = news;
+  }
+  const partyNews = () => (party.phase === 'idle' ? party.gone : party.phase === 'lost' ? `${party.friend.name} lost connection. Waiting for them to come back…`
+    : !G.over ? '' : party.theirs ? `${party.friend.name} wants a rematch!` : party.mine ? `Asked ${party.friend.name} for a rematch…` : '');
+
+  function renderParty() {
+    const on = online(), { phase } = party, idle = phase === 'idle', together = phase === 'on' || phase === 'lost';
+    $('partyBox').hidden = !on;
+    $('partyJoinBox').hidden = !on || !idle;
+    $('partyLeave').hidden = !on || idle;
+    document.querySelectorAll('#modeSeg button').forEach(b => { b.disabled = !idle; });
+    if (!on) { $('newGameBtn').hidden = false; $('newGameBtn').disabled = false; return; }
+    $('partyFields').hidden = !idle;
+    $('playAsBox').hidden = !idle;
+    if (document.activeElement !== $('partyName')) $('partyName').value = myName();
+    $('partyErr').textContent = idle ? party.err : '';
+    $('partyCard').hidden = idle;
+    $('partyShare').hidden = phase !== 'waiting';
+    $('partyShown').textContent = party.code;
+    $('partyNote').textContent = phase === 'opening' ? 'Opening your party…' : phase === 'joining' ? `Joining party ${party.code}…`
+      : phase === 'waiting' ? 'Send this code to a friend. The game starts as soon as they join.' : partyNews() || `You're in a party with ${party.friend.name}.`;
+    $('newGameBtn').hidden = !idle && !together;
+    $('newGameBtn').textContent = together ? 'Rematch' : 'Open a party';
+    $('newGameBtn').disabled = together && (phase !== 'on' || party.mine);
+    $('partyLeave').textContent = together ? 'Leave party' : 'Cancel';
+  }
+  $('partyName').addEventListener('input', e => store.set('partyName', cleanName(e.target.value)));
+  $('partyName').addEventListener('change', renderParty);
+  $('partyCode').addEventListener('input', e => {
+    const at = e.target.selectionStart, up = e.target.value.toUpperCase();
+    if (up !== e.target.value) { e.target.value = up; e.target.setSelectionRange(at, at); }
+    if (party.err) { party.err = ''; renderParty(); }
+  });
+  $('partyCode').addEventListener('keydown', e => { if (e.key === 'Enter') joinParty(); });
+  $('partyJoin').onclick = joinParty;
+  $('partyLeave').onclick = () => { leaveParty(); goToMenu(); };
+  $('partyCopy').onclick = async () => {
+    let ok = true;
+    try { await navigator.clipboard.writeText(party.code); } catch {
+      const r = document.createRange(); r.selectNodeContents($('partyShown'));
+      getSelection().removeAllRanges(); getSelection().addRange(r);
+      try { ok = document.execCommand('copy'); } catch { ok = false; }
+    }
+    $('partyCopy').textContent = ok ? '✓ Copied' : 'Press Ctrl+C';
+    clearTimeout($('partyCopy').timer);
+    $('partyCopy').timer = setTimeout(() => { $('partyCopy').textContent = '📋 Copy code'; }, 2000);
+  };
+  addEventListener('pagehide', () => { if (party.phase !== 'idle') leaveParty(); });
 
   // ---------------- Game history ----------------
   // Every game played here, newest first: { id, at, names: [white, black], you: your colour or null, plies, winner, reason, pgn }.

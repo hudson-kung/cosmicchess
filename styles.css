@@ -349,6 +349,28 @@ button.small { padding: 6px 10px; font-size: 13px; }
 .match-list .lost { color: #ff8f8f; }
 .modal-card .match-hint { font-size: 13px; margin-bottom: 14px; }
 
+/* Party */
+.mode-seg [data-mode=party] { grid-column: 1 / -1; }
+.party-box[hidden], .party-box [hidden], #partyShare[hidden], #partyLeave[hidden], #newGameBtn[hidden] { display: none; }
+.party-box p { margin: 0 0 12px; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.party-box label { display: block; font-size: 13px; font-weight: 600; color: var(--muted); }
+.party-box input {
+  display: block; width: 100%; min-width: 0; margin-top: 6px; padding: 10px 12px; border-radius: 10px; font: inherit; font-size: 15px;
+  color: var(--text); background: rgba(255, 255, 255, 0.06); border: 1px solid var(--panel-border);
+}
+.party-box input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.party-box input::placeholder { color: rgba(154, 160, 200, 0.6); }
+#partyJoinBox { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--panel-border); }
+.party-join { display: flex; gap: 8px; margin-top: 6px; }
+.party-join input { flex: 1; margin: 0; font-weight: 700; letter-spacing: 3px; }
+.party-join button { flex: none; margin: 0; padding: 0 22px; }
+.party-err { margin-top: 8px; font-size: 13px; line-height: 1.45; color: #ff8f8f; }
+.party-err:empty { display: none; }
+.party-card { padding: 16px 12px; border-radius: 12px; background: rgba(139, 123, 255, 0.14); text-align: center; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+#partyShare { display: grid; gap: 10px; justify-items: center; margin-bottom: 12px; }
+.party-code { font-size: 40px; font-weight: 800; line-height: 1.1; letter-spacing: 6px; margin-right: -6px; color: var(--accent-2); user-select: all; }
+#partyLeave { width: 100%; margin-top: 10px; }
+
 /* Bot vs bot setup */
 .mode-seg { margin-bottom: 14px; display: grid; grid-template-columns: 1fr 1fr; }
 .both-note { margin: 0 0 14px; font-size: 13px; line-height: 1.45; color: var(--muted, #a9a6c9); }

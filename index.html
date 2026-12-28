@@ -73,6 +73,7 @@
           <button data-mode="watch">🤖 Bot vs bot</button>
           <button data-mode="both">♟ Both sides</button>
           <button data-mode="match">🎯 Matchmaking</button>
+          <button data-mode="party">🎉 Party with a friend</button>
         </div>
         <h2 id="setupTitle">Choose your opponent</h2>
         <p class="both-note" id="bothNote" hidden>Move for White and Black yourself to try out gambits and lines. The marks and eval bar still rate every move. Use ◀ ▶ to step through moves.</p>
@@ -94,6 +95,20 @@
           </div>
           <div class="match-news" id="matchGoing" hidden></div>
           <button type="button" class="small" id="matchLast" title="See your last result again" hidden></button>
+        </div>
+        <div class="party-box" id="partyBox" hidden>
+          <div id="partyFields">
+            <p>Open a party, then send its code to a friend anywhere. They type it in their own Cosmic Chess to join.</p>
+            <label for="partyName">Your name</label>
+            <input type="text" id="partyName" maxlength="20" autocomplete="off" spellcheck="false" placeholder="What your friend sees">
+          </div>
+          <div class="party-card" id="partyCard" hidden>
+            <div id="partyShare" hidden>
+              <span class="party-code" id="partyShown"></span>
+              <button type="button" class="small" id="partyCopy">📋 Copy code</button>
+            </div>
+            <div id="partyNote" aria-live="polite"></div>
+          </div>
         </div>
         <div class="watch" id="watchBox" hidden>
           <label class="pick"><span class="side">♔ White</span><select id="whiteBotSel" aria-label="White bot"></select></label>
@@ -122,6 +137,15 @@
           </div>
         </div>
         <button id="newGameBtn" class="primary">New game</button>
+        <div class="party-box" id="partyJoinBox" hidden>
+          <label for="partyCode">Have a friend's code?</label>
+          <div class="party-join">
+            <input type="text" id="partyCode" maxlength="12" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="ABC234">
+            <button type="button" id="partyJoin">Join</button>
+          </div>
+          <div class="party-err" id="partyErr" role="alert"></div>
+        </div>
+        <button type="button" class="small" id="partyLeave" hidden>Cancel</button>
         <button type="button" class="small" id="matchDrop" hidden>Start over</button>
       </div>
 
@@ -336,6 +360,7 @@
   <script src="engine.js"></script>
   <script src="music.js"></script>
   <script src="clip.js"></script>
+  <script src="net.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
