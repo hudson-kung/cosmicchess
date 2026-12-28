@@ -61,10 +61,23 @@ const CosmicClip = (() => {
     ctx.globalAlpha = a; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height); ctx.globalAlpha = 1;
   }
 
+  // ---------------- Mega knights ----------------
+  // One stands on 2 by 2 squares: its bottom left one holds code 9 and the others 10 to 12 (bottom right, top left, top right).
+  const MEGA = 9, isMega = code => (code & 15) === MEGA, isPart = code => (code & 15) > MEGA;
+  const bigBody = (s, W) => [s, s + 1, s - W, s - W + 1];
+  // All squares of the piece on square s, its own place first.
+  const bodyOf = (board, s, W) => { const part = (board[s] & 15) - MEGA; return part < 0 ? [s] : bigBody(s - (part & 1) + (part >> 1) * W, W); };
+  // What a move does to the board: the squares it leaves, the ones it lands on, and the pieces it takes as [place, code].
+  function moveArea(game, i) {
+    const p = game.plies[i], before = game.boards[i], W = game.cols, on = isMega(before[p.from]) ? bigBody(p.to, W) : [p.to];
+    const took = [...new Set(on.filter(s => before[s]).map(s => bodyOf(before, s, W)[0]))].map(s => [s, before[s]]);
+    return { off: bodyOf(before, p.from, W), on, took };
+  }
+
   // ---------------- Attacked pieces ----------------
   // Every enemy piece that the piece on square `at` attacks, as the squares on the way there: [at, …, target].
   function attacksFrom(board, at, W) {
-    const H = board.length / W, piece = board[at], color = piece >> 3, type = piece & 7, row = Math.floor(at / W), col = at % W, found = [];
+    const H = board.length / W, piece = board[at], color = piece >> 4, type = piece & 15, row = Math.floor(at / W), col = at % W, found = [];
     const look = (dr, dc, far) => {
       const path = [at];
       for (let i = 1; i <= far; i++) {
@@ -73,25 +86,33 @@ const CosmicClip = (() => {
         path.push(r * W + c);
         const hit = board[r * W + c];
         if (!hit) continue;
-        if (hit >> 3 === color) return;
+        if (hit >> 4 === color) return;
         found.push(path);
         return;
       }
     };
     const straight = [[0, 1], [0, -1], [1, 0], [-1, 0]], diagonal = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
     const jumps = [[1, 2], [1, -2], [-1, 2], [-1, -2], [2, 1], [2, -1], [-2, 1], [-2, -1]];
-    const steps = { 1: [[color ? 1 : -1, 1], [color ? 1 : -1, -1]], 3: diagonal, 4: straight, 5: straight.concat(diagonal), 6: straight.concat(diagonal), 7: straight.concat(diagonal), 2: jumps }[type] || [];
-    for (const [dr, dc] of steps) look(dr, dc, [3, 4, 5, 7].includes(type) ? Infinity : 1);
+    if (type === MEGA) { // everything it would land on
+      for (const [dr, dc] of jumps.map(jump => jump.map(d => Math.sign(d) * (Math.abs(d) === 2 ? 12 : 4)))) {
+        const r = row + dr, c = col + dc;
+        if (r < 1 || r >= H || c < 0 || c > W - 2) continue;
+        const on = bigBody(r * W + c, W).filter(s => board[s]);
+        if (!on.some(s => board[s] >> 4 === color)) found.push(...on.map(s => [at, s]));
+      }
+    }
+    const steps = { 1: [[color ? 1 : -1, 1], [color ? 1 : -1, -1]], 3: diagonal, 4: straight, 5: straight.concat(diagonal), 6: straight.concat(diagonal), 7: straight.concat(diagonal), 2: jumps, 8: jumps }[type] || [];
+    for (const [dr, dc] of steps) look(dr, dc, [3, 4, 5, 7, 8].includes(type) ? Infinity : 1);
     if (type === 7) for (const [dr, dc] of jumps) look(dr, dc, 1); // an amazon is a knight too
     return found;
   }
   // The squares a move attacks: with the piece that moved (both, for castling), and with any piece it moved out of the way of.
   function strikes(board, ply, W) {
-    const moved = ply.slides.map(([to]) => to), found = moved.flatMap(s => attacksFrom(board, s, W));
+    const moved = ply.slides.map(([to]) => to), left = isMega(board[ply.to]) ? bigBody(ply.from, W) : [ply.from], found = moved.flatMap(s => attacksFrom(board, s, W));
     board.forEach((p, s) => {
-      if (p && p >> 3 === ply.color && !moved.includes(s)) found.push(...attacksFrom(board, s, W).filter(path => path.slice(1, -1).includes(ply.from)));
+      if (p && p >> 4 === ply.color && !moved.includes(s)) found.push(...attacksFrom(board, s, W).filter(path => path.slice(1, -1).some(q => left.includes(q))));
     });
-    return [...new Set(found.map(path => path[path.length - 1]))];
+    return [...new Set(found.flatMap(path => bodyOf(board, path[path.length - 1], W)))];
   }
   // The red squares. mid(square) is the middle of a square, sq the size of one.
   function drawStrikes(ctx, list, mid, sq, alpha) {
@@ -136,13 +157,17 @@ const CosmicClip = (() => {
     });
     const big = {}, small = {}, pSize = Math.round(sq * 0.88);
     const SHARP = edit ? 1.6 : 1, PAD = Math.min(14, Math.round(sq * 0.13)); // pieces are kept larger than drawn, for when the camera is close
-    await Promise.all([0, 1].flatMap(color => [1, 2, 3, 4, 5, 6, 7].map(async type => {
-      const code = (color << 3) | type, svg = look.art(type, color);
-      [big[code], small[code]] = await Promise.all([load(svg, Math.round((pSize + 2 * PAD) * SHARP), { pad: PAD * SHARP }), load(svg, 34, { glow: color === 1 })]);
+    await Promise.all([0, 1].flatMap(color => [1, 2, 3, 4, 5, 6, 7, 8, MEGA].map(async type => {
+      const code = (color << 4) | type, svg = look.art(type, color), size = type === MEGA ? 2 : 1;
+      [big[code], small[code]] = await Promise.all([load(svg, Math.round((pSize + 2 * PAD) * SHARP * size), { pad: PAD * SHARP * size }), load(svg, 34, { glow: color === 1 })]);
     })));
 
+    const areas = game.plies.map((p, i) => moveArea(game, i));
     const struck = game.plies.map((p, i) => (look.attacks ? strikes(game.boards[i + 1], p, game.cols) : []));
     const xy = s => { const d = look.flipped ? squares - 1 - s : s; return [left + (d % cols) * sq, top + Math.floor(d / cols) * sq]; };
+    // Where a piece on square s is drawn. A mega knight's middle is the corner where its four squares meet.
+    const seat = (code, s) => { const [x, y] = xy(s), o = isMega(code) ? (look.flipped ? -sq / 2 : sq / 2) : 0; return [x + o, y - o]; };
+    const topRight = i => (areas[i].on.length > 1 && !look.flipped ? game.plies[i].to - cols + 1 : game.plies[i].to); // on screen
     const base = document.createElement('canvas');
     base.width = W; base.height = H;
     paintBase(base.getContext('2d'));
@@ -204,7 +229,7 @@ const CosmicClip = (() => {
       drawMark(ctx, look.marks[cls], x, y, r);
     }
 
-    const countOf = b => { const n = {}; for (const p of b) if (p) n[p] = (n[p] || 0) + 1; return n; };
+    const countOf = b => { const n = {}; for (const p of b) if (p && !isPart(p)) n[p] = (n[p] || 0) + 1; return n; };
     const startCount = countOf(game.boards[0]);
     function bar(ctx, color, y, k) {
       const h = L.barH, x = L.bx, r = x + L.board, side = k < game.plies.length ? game.plies[k].color : -1;
@@ -226,8 +251,8 @@ const CosmicClip = (() => {
       const w = text(ctx, game.names[color], nx, y + h * 0.4, right - nx - (elo ? h * 1.1 : 0));
       if (elo) { ctx.fillStyle = V.muted; font(ctx, h * 0.32, 600); text(ctx, elo, nx + w + h * 0.16, y + h * 0.4, h * 0.95); }
       // Captured pieces and material lead
-      const now = countOf(game.boards[k]), VALUE = [0, 1, 3, 3, 5, 9, 0, 12], opp = (color ^ 1) << 3;
-      const taken = [1, 2, 3, 4, 5, 7, 6].map(t => [t, Math.max(0, (startCount[opp | t] || 0) - (now[opp | t] || 0))]).filter(e => e[1]);
+      const now = countOf(game.boards[k]), VALUE = [0, 1, 3, 3, 5, 9, 0, 12, 5, 12], opp = (color ^ 1) << 4;
+      const taken = [1, 2, 3, 8, 4, 5, MEGA, 7, 6].map(t => [t, Math.max(0, (startCount[opp | t] || 0) - (now[opp | t] || 0))]).filter(e => e[1]);
       const compact = taken.reduce((a, e) => a + e[1], 0) > 15;
       let cx = nx - 5, lead = 0;
       const cy = y + h * 0.52;
@@ -237,7 +262,7 @@ const CosmicClip = (() => {
         cx += 8;
         if (compact) { cx += 8; ctx.fillText('×' + n, cx, cy + 25); cx += ctx.measureText('×' + n).width + 8; }
       }
-      for (let t = 1; t <= 7; t++) lead += VALUE[t] * ((now[(color << 3) | t] || 0) - (now[opp | t] || 0));
+      for (let t = 1; t <= MEGA; t++) lead += VALUE[t] * ((now[(color << 4) | t] || 0) - (now[opp | t] || 0));
       if (lead > 0) ctx.fillText('+' + lead, cx + (taken.length ? 10 : 5), cy + 25);
     }
 
@@ -330,11 +355,11 @@ const CosmicClip = (() => {
     const power = game.plies.map((p, i) => Math.max(HYPE[p.mark] || 0, p.kind === 'check' ? 0.4 : 0, p.kind === 'cap' ? 0.3 : 0.06,
       i === game.plies.length - 1 ? 1 : 0));
     const views = [{ z: 1, x: L.board / 2, y: L.board / 2 }, ...game.plies.map((p, i) => {
-      const [x, y] = xy(p.to), f = power[i];
+      const [x, y] = seat(game.boards[i + 1][p.to], p.to), f = power[i];
       const view = { z: i === game.plies.length - 1 ? 1.6 : 1.06 + f * 0.36, x: x - L.bx + sq / 2, y: y - L.by + sq / 2 };
       if (!struck[i].length) return view;
       // Everything under attack stays in the picture.
-      const pts = [p.to, ...struck[i]].map(xy), [x0, x1, y0, y1] = [0, 1].flatMap(c => [Math.min(...pts.map(q => q[c])), Math.max(...pts.map(q => q[c]))]);
+      const pts = [...areas[i].on, ...struck[i]].map(xy), [x0, x1, y0, y1] = [0, 1].flatMap(c => [Math.min(...pts.map(q => q[c])), Math.max(...pts.map(q => q[c]))]);
       return { z: clamp(L.board / (Math.max(x1 - x0, y1 - y0) + sq * 1.6), 1, view.z), x: (x0 + x1 + sq) / 2 - L.bx, y: (y0 + y1 + sq) / 2 - L.by };
     })];
     // The camera looks at one part of the board and never past its edges.
@@ -363,7 +388,7 @@ const CosmicClip = (() => {
       const { k, p, since, slide } = s, ply = k ? game.plies[k - 1] : null, moving = ply && p < 1;
       if (ply) {
         ctx.fillStyle = T.last;
-        for (const q of [ply.from, ply.to]) { const [x, y] = xy(q); ctx.fillRect(x, y, sq, sq); }
+        for (const q of [...areas[k - 1].off, ...areas[k - 1].on]) { const [x, y] = xy(q); ctx.fillRect(x, y, sq, sq); }
       }
       const check = !ply ? game.startCheck : moving ? -1 : ply.check;
       if (check >= 0) {
@@ -376,15 +401,16 @@ const CosmicClip = (() => {
       if (ply && since > 0) drawStrikes(ctx, struck[k - 1], mid, sq, strikeIn(since));
       const slides = new Map(moving ? ply.slides : []), before = k ? game.boards[k - 1] : null, board = game.boards[k];
       const put = (code, x, y, grow = 1) => {
-        const d = (pSize + 2 * PAD) * grow, o = (sq - d) / 2;
+        const d = (pSize + 2 * PAD) * grow * (isMega(code) ? 2 : 1), o = (sq - d) / 2;
         ctx.drawImage(big[code], x + o, y + o, d, d);
       };
-      for (let q = 0; q < squares; q++) if (board[q] && !slides.has(q)) put(board[q], ...xy(q));
-      // The piece being taken stays until the capturing piece arrives.
-      if (moving && p < 0.86 && before[ply.to]) put(before[ply.to], ...xy(ply.to));
-      if (edit && ply && since > 0 && since < 0.7 && before[ply.to]) shatter(ctx, ply, before[ply.to], since);
+      for (let q = 0; q < squares; q++) if (board[q] && !isPart(board[q]) && !slides.has(q)) put(board[q], ...seat(board[q], q));
+      // A piece being taken stays until the capturing piece arrives.
+      const took = ply ? areas[k - 1].took : [];
+      if (moving && p < 0.86) for (const [q, code] of took) put(code, ...seat(code, q));
+      if (edit && since > 0 && since < 0.7) for (const [q, code] of took) shatter(ctx, ply, q, code, since);
       for (const [q, from] of slides) {
-        const [x0, y0] = xy(from), [x1, y1] = xy(q), code = before[from] || board[q]; // a pawn stays a pawn until it promotes
+        const code = before[from] || board[q], [x0, y0] = seat(code, from), [x1, y1] = seat(code, q); // a pawn stays a pawn until it promotes
         const spot = e => [x0 + (x1 - x0) * e, y0 + (y1 - y0) * e];
         if (edit) { // a fading trail behind the piece
           for (let g = 6; g; g--) {
@@ -398,23 +424,23 @@ const CosmicClip = (() => {
         put(code, ...spot(p), edit ? 1 + 0.14 * Math.sin(Math.PI * p) : 1); // lifts a little on the way
       }
       if (edit && ply && since > 0 && since < 0.5 && power[k - 1] >= 0.3) {
-        const [x, y] = xy(ply.to), f = since / 0.5;
-        ctx.beginPath(); ctx.arc(x + sq / 2, y + sq / 2, sq * (0.45 + 1.5 * ease(f)), 0, 7);
+        const [x, y] = seat(board[ply.to], ply.to), f = since / 0.5;
+        ctx.beginPath(); ctx.arc(x + sq / 2, y + sq / 2, sq * ((isMega(board[ply.to]) ? 0.95 : 0.45) + 1.5 * ease(f)), 0, 7);
         ctx.lineWidth = sq * 0.13 * (1 - f); ctx.strokeStyle = ply.mark && HYPE[ply.mark] ? look.marks[ply.mark].color : '#fff';
         ctx.globalAlpha = 0.85 * (1 - f); ctx.stroke(); ctx.globalAlpha = 1;
       }
       if (ply && ply.mark && since > 0) {
         const b = clamp(since / 0.3, 0, 1), pop = b < 1 ? Math.sin(b * Math.PI * 0.62) / Math.sin(0.62 * Math.PI) : 1;
-        const [x, y] = xy(ply.to);
+        const [x, y] = xy(topRight(k - 1));
         badge(ctx, ply.mark, clamp(x + sq * 0.84, left, left + cols * sq - sq * 0.2), Math.max(y + sq * 0.16, top + sq * 0.2), sq * 0.19 * pop, true);
       }
     }
 
     // Bits of the captured piece flying off.
-    function shatter(ctx, ply, code, since) {
-      const [x, y] = xy(ply.to), f = since / 0.7, colors = look.pieces[code >> 3 ? 'b' : 'w'];
+    function shatter(ctx, ply, at, code, since) {
+      const [x, y] = seat(code, at), f = since / 0.7, colors = look.pieces[code >> 4 ? 'b' : 'w'];
       for (let i = 0; i < 20; i++) {
-        const a = wobble(ply.to * 31 + i) * TAU, v = sq * (0.8 + 2.4 * wobble(ply.from * 17 + i * 3)), size = sq * (0.05 + 0.09 * wobble(i * 7 + 1));
+        const a = wobble(at * 31 + i) * TAU, v = sq * (0.8 + 2.4 * wobble(ply.from * 17 + i * 3)), size = sq * (0.05 + 0.09 * wobble(i * 7 + 1));
         ctx.save();
         ctx.translate(x + sq / 2 + Math.cos(a) * v * ease(f), y + sq / 2 + Math.sin(a) * v * ease(f) + sq * 1.3 * f * f);
         ctx.rotate(a + f * 9 * (wobble(i) - 0.5));
@@ -545,10 +571,12 @@ const CosmicClip = (() => {
       img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
     });
     const art = {}, kings = [];
-    await Promise.all([0, 1].flatMap(color => [1, 2, 3, 4, 5, 6, 7].map(async type => { art[(color << 3) | type] = await load(look.art(type, color), 300); }))
+    await Promise.all([0, 1].flatMap(color => [1, 2, 3, 4, 5, 6, 7, 8, MEGA].map(async type => { art[(color << 4) | type] = await load(look.art(type, color), type === MEGA ? 600 : 300); }))
       .concat([0, 1].map(async color => { kings[color] = await load(look.art(6, color), 700); })));
 
     const spot = s => { const d = look.flipped ? squares - 1 - s : s; return [d % cols + 0.5, Math.floor(d / cols) + 0.5]; }; // the middle of a square, in squares
+    const sizeOf = code => (isMega(code) ? 2 : 1);
+    const seat = (code, s) => { const [x, y] = spot(s), o = isMega(code) ? (look.flipped ? -0.5 : 0.5) : 0; return [x + o, y - o]; }; // the middle of a piece
     const paintBoard = (light, dark) => canvas(cols * SQ, rows * SQ, x => {
       for (let s = 0; s < squares; s++) {
         const [c, r] = spot(s);
@@ -578,23 +606,23 @@ const CosmicClip = (() => {
       const z = 800 / Math.min(cols, rows, 8); // the middle of the board, filling the picture
       x.translate(400 - cols * z / 2, 400 - rows * z / 2);
       x.drawImage(dayBoard, 0, 0, cols * z, rows * z);
-      game.boards[0].forEach((p, s) => { if (p) { const [c, r] = spot(s); x.drawImage(art[p], (c - 0.5) * z, (r - 0.5) * z, z, z); } });
+      game.boards[0].forEach((p, s) => { if (p && !isPart(p)) { const [c, r] = seat(p, s), g = sizeOf(p); x.drawImage(art[p], (c - g / 2) * z, (r - g / 2) * z, g * z, g * z); } });
     });
     const backdrop = canvas(800, 800, x => { x.drawImage(sharp, 0, 0); x.filter = 'blur(7px)'; x.drawImage(sharp, 0, 0); });
 
     // ---- What happens on each move ----
     const last = n - 1, STAR = { spectacular: 1, brilliant: 1, great: 1 }, OOPS = { mistake: 0.6, miss: 0.6, blunder: 1, catastrophe: 1 };
     const acts = game.plies.map((p, i) => {
-      const [fx, fy] = spot(p.from), [tx, ty] = spot(p.to);
-      return { p, fx, fy, tx, ty, struck: look.attacks ? strikes(game.boards[i + 1], p, game.cols) : [], star: !!STAR[p.mark] || i === last, color: p.mark ? VIVID[p.mark] : i === last ? GOLD : PLAIN,
+      const mover = game.boards[i][p.from], [fx, fy] = seat(mover, p.from), [tx, ty] = seat(mover, p.to), { on, off, took } = moveArea(game, i);
+      return { p, on, off, size: sizeOf(mover), fx, fy, tx, ty, struck: look.attacks ? strikes(game.boards[i + 1], p, game.cols) : [], star: !!STAR[p.mark] || i === last, color: p.mark ? VIVID[p.mark] : i === last ? GOLD : PLAIN,
         lit: !p.mark && i === last ? GOLD : (T.video.lit || {})[p.mark || 'plain'] || VIVID[p.mark] || PLAIN,
-        took: game.boards[i][p.to], land: time.lands[i], start: time.starts[i], slide: time.slides[i] };
+        took: took.length ? took : null, land: time.lands[i], start: time.starts[i], slide: time.slides[i] };
     });
     const COLS = { tall: 4.7, square: 5.2, wide: 8.9 }[look.shape];
     // Where the camera looks for a move: both of its squares in the picture, closer to where it lands.
     const views = acts.map(a => {
       // With attacks shown, everything under attack is in the picture too.
-      const pts = [[a.fx, a.fy], [a.tx, a.ty], ...a.struck.map(spot)], [x0, x1, y0, y1] = [0, 1].flatMap(c => [Math.min(...pts.map(q => q[c])), Math.max(...pts.map(q => q[c]))]);
+      const pts = [...(a.size > 1 ? [...a.off, ...a.on].map(spot) : [[a.fx, a.fy], [a.tx, a.ty]]), ...a.struck.map(spot)], [x0, x1, y0, y1] = [0, 1].flatMap(c => [Math.min(...pts.map(q => q[c])), Math.max(...pts.map(q => q[c]))]);
       const z = Math.min(W / Math.max(COLS, x1 - x0 + 2.4), H / Math.max(4.6, y1 - y0 + 2.4));
       const fit = (v, half, n) => (half - 0.6 < n + 0.6 - half ? clamp(v, half - 0.6, n + 0.6 - half) : n / 2);
       const [x, y] = a.struck.length ? [(x0 + x1) / 2, (y0 + y1) / 2] : [a.tx * 0.6 + a.fx * 0.4, a.ty * 0.6 + a.fy * 0.4];
@@ -682,13 +710,14 @@ const CosmicClip = (() => {
       const put = (x, y) => { const X = (x - c.x) * z, Y = (y - c.y) * z; return [W / 2 + X * cos - Y * sin, H / 2 + X * sin + Y * cos]; };
       const world = () => { ctx.setTransform(z * cos, z * sin, -z * sin, z * cos, W / 2 - z * (c.x * cos - c.y * sin), H / 2 - z * (c.x * sin + c.y * cos)); };
       const screen = () => ctx.setTransform(1, 0, 0, 1, 0, 0);
-      const square = (x, y, color, alpha, halo) => {
+      const square = (x, y, color, alpha, halo, size = 1) => {
         if (alpha <= 0) return;
-        if (halo > 0) { ctx.globalAlpha = Math.min(1, alpha * halo); ctx.drawImage(glow(color), x - 1.5, y - 1.5, 3, 3); }
-        ctx.globalAlpha = Math.min(1, alpha); ctx.fillStyle = color; ctx.fillRect(x - 0.5, y - 0.5, 1, 1);
+        if (halo > 0) { ctx.globalAlpha = Math.min(1, alpha * halo); ctx.drawImage(glow(color), x - 1.5 * size, y - 1.5 * size, 3 * size, 3 * size); }
+        ctx.globalAlpha = Math.min(1, alpha); ctx.fillStyle = color; ctx.fillRect(x - size / 2, y - size / 2, size, size);
         ctx.globalAlpha = 1;
       };
-      const piece = (code, x, y, size = 1, turn = 0) => {
+      const piece = (code, x, y, grow = 1, turn = 0) => {
+        const size = grow * sizeOf(code);
         ctx.save(); ctx.translate(x, y); if (turn) ctx.rotate(turn);
         ctx.drawImage(art[code], -size / 2, -size / 2, size, size); ctx.restore();
       };
@@ -702,12 +731,12 @@ const CosmicClip = (() => {
 
       // The move before stays lit until this one lands.
       const old = k > 1 ? acts[k - 2] : null, fade = old ? clamp(1 - (since + 0.05) / 0.25, 0, 1) : 0;
-      if (old) square(old.tx, old.ty, old.lit, 0.75 * fade, 0.5);
+      if (old) square(old.tx, old.ty, old.lit, 0.75 * fade, 0.5, old.size);
       if (a) {
-        square(a.fx, a.fy, a.lit, 0.5 * clamp((since + a.slide) / 0.15, 0, 1) * (held ? 0.3 : 1), 0.4);
+        square(a.fx, a.fy, a.lit, 0.5 * clamp((since + a.slide) / 0.15, 0, 1) * (held ? 0.3 : 1), 0.4, a.size);
         if (since > -0.12) {
-          square(a.tx, a.ty, a.lit, clamp((since + 0.12) / 0.12, 0, 1) * 0.95, 0.9);
-          square(a.tx, a.ty, '#ffffff', 0.75 * Math.exp(-Math.max(0, since) * 7) * (since > 0 ? 1 : 0), 0);
+          square(a.tx, a.ty, a.lit, clamp((since + 0.12) / 0.12, 0, 1) * 0.95, 0.9, a.size);
+          square(a.tx, a.ty, '#ffffff', 0.75 * Math.exp(-Math.max(0, since) * 7) * (since > 0 ? 1 : 0), 0, a.size);
         }
       }
       const check = !a ? game.startCheck : moving ? -1 : a.p.check;
@@ -715,17 +744,17 @@ const CosmicClip = (() => {
 
       if (old && since < 0) drawStrikes(ctx, old.struck, spot, 1, strikeOut(since, a.slide));
       const slides = new Map(moving ? a.p.slides : []), before = k ? game.boards[k - 1] : null;
-      for (let i = 0; i < squares; i++) if (board[i] && !slides.has(i)) piece(board[i], ...spot(i));
-      if (moving && p < 0.86 && before[a.p.to]) piece(before[a.p.to], a.tx, a.ty);
-      if (a && a.took && since > -0.05 && since < 0.6) { // the captured piece is knocked away
+      for (let i = 0; i < squares; i++) if (board[i] && !isPart(board[i]) && !slides.has(i)) piece(board[i], ...seat(board[i], i));
+      if (moving && p < 0.86 && a.took) for (const [q, code] of a.took) piece(code, ...seat(code, q));
+      if (a && a.took && since > -0.05 && since < 0.6) { // what it captured is knocked away
         const f = clamp((since + 0.05) / 0.65, 0, 1), dx = a.tx - a.fx, dy = a.ty - a.fy, len = Math.hypot(dx, dy) || 1, e = ease(f) * 1.5;
         ctx.globalAlpha = 1 - f;
-        piece(a.took, a.tx + (dx / len) * e, a.ty + (dy / len) * e + f * f * 0.5, 1 - 0.25 * f, (dx < 0 ? -1 : 1) * f * 2.6);
+        for (const [q, code] of a.took) { const [x, y] = seat(code, q); piece(code, x + (dx / len) * e, y + (dy / len) * e + f * f * 0.5, 1 - 0.25 * f, (dx < 0 ? -1 : 1) * f * 2.6); }
         ctx.globalAlpha = 1;
       }
       const final = a === acts[last] && n > 1;
       for (const [to, from] of slides) {
-        const [x0, y0] = spot(from), [x1, y1] = spot(to), code = before[from] || board[to], turn = final && to === a.p.to ? TAU * p : 0;
+        const code = before[from] || board[to], [x0, y0] = seat(code, from), [x1, y1] = seat(code, to), turn = final && to === a.p.to ? TAU * p : 0;
         for (let g = 4; g; g--) { // a faint trail
           const e = glide(1 + since / a.slide - g * 0.05);
           if (p - e < 0.015) continue;
@@ -752,7 +781,7 @@ const CosmicClip = (() => {
         if (dark) for (const q of a.struck) { const [x, y] = spot(q), d = look.flipped ? squares - 1 - q : q; ctx.drawImage(dayBoard, (d % cols) * SQ, Math.floor(d / cols) * SQ, SQ, SQ, x - 0.5, y - 0.5, 1, 1); }
         drawStrikes(ctx, a.struck, spot, 1, strikeIn(since));
         ctx.globalAlpha = strikeIn(since);
-        for (const q of a.struck) piece(board[q], ...spot(q));
+        for (const q of a.struck) if (!isPart(board[q])) piece(board[q], ...seat(board[q], q));
         ctx.globalAlpha = 1;
         screen();
       }
@@ -763,8 +792,8 @@ const CosmicClip = (() => {
         ctx.globalAlpha = held * (0.22 + 0.55 * kick); ctx.drawImage(fog(a.color), x - R * 0.5, y - R * 0.5, R, R);
         ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
         world(); // the star of the show, back at full brightness
-        square(a.tx, a.ty, a.color, held, 0.8 + 0.2 * kick);
-        square(a.tx, a.ty, '#ffffff', 0.5 * kick * held, 0);
+        square(a.tx, a.ty, a.color, held, 0.8 + 0.2 * kick, a.size);
+        square(a.tx, a.ty, '#ffffff', 0.5 * kick * held, 0, a.size);
         ctx.globalAlpha = held; piece(board[a.p.to], a.tx, a.ty, 1 + 0.1 * kick); ctx.globalAlpha = 1;
         screen();
       }
@@ -783,7 +812,7 @@ const CosmicClip = (() => {
         }
       }
 
-      const corner = (o, r) => { const [x, y] = put(o.tx + 0.48, o.ty - 0.48); return [clamp(x, r * 1.2, W - r * 1.2), clamp(y, r * 1.2, H - r * 1.2)]; };
+      const corner = (o, r) => { const [x, y] = put(o.tx + o.size / 2 - 0.02, o.ty - o.size / 2 + 0.02); return [clamp(x, r * 1.2, W - r * 1.2), clamp(y, r * 1.2, H - r * 1.2)]; };
       if (old && old.p.mark && fade > 0) { const r = z * 0.2 * fade; badge(ctx, old, ...corner(old, r), r, 0); }
       if (a && a.p.mark && since > 0) {
         const f = clamp(since / 0.28, 0, 1), pop = f < 1 ? Math.sin(f * Math.PI * 0.62) / Math.sin(0.62 * Math.PI) : 1, r = z * (a.star ? 0.24 : 0.2) * pop * (1 + 0.12 * kick);
