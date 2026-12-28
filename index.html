@@ -72,6 +72,7 @@
           <button data-mode="play">🧑 You vs bot</button>
           <button data-mode="watch">🤖 Bot vs bot</button>
           <button data-mode="both">♟ Both sides</button>
+          <button data-mode="match">🎯 Matchmaking</button>
         </div>
         <h2 id="setupTitle">Choose your opponent</h2>
         <p class="both-note" id="bothNote" hidden>Move for White and Black yourself to try out gambits and lines. The marks and eval bar still rate every move. Use ◀ ▶ to step through moves.</p>
@@ -83,6 +84,17 @@
           <button id="pgnClipBtn" type="button">🎬 Make a clip of this game</button>
         </div>
         <div class="bots" id="bots"></div>
+        <div class="match-box" id="matchBox" hidden>
+          <p>Win and the next bot gets harder. Lose and it gets easier. After the last game you get an estimate of your Elo.</p>
+          <div id="matchFields">
+            <div class="match-row"><label for="matchGames">Games</label>
+              <span><button type="button" id="matchFewer" aria-label="One game fewer">−</button><input type="text" id="matchGames" inputmode="numeric" maxlength="2" autocomplete="off" title="Type how many games, from 3 to 50"><button type="button" id="matchMore" aria-label="One game more">+</button></span></div>
+            <div class="match-row"><label for="matchFirst">First bot's rating</label>
+              <span><input type="text" id="matchFirst" inputmode="numeric" maxlength="4" autocomplete="off" title="Type any rating from 100 to 3500"></span></div>
+          </div>
+          <div class="match-news" id="matchGoing" hidden></div>
+          <button type="button" class="small" id="matchLast" title="See your last result again" hidden></button>
+        </div>
         <div class="watch" id="watchBox" hidden>
           <label class="pick"><span class="side">♔ White</span><select id="whiteBotSel" aria-label="White bot"></select></label>
           <label class="pick"><span class="side">♚ Black</span><select id="blackBotSel" aria-label="Black bot"></select></label>
@@ -110,6 +122,7 @@
           </div>
         </div>
         <button id="newGameBtn" class="primary">New game</button>
+        <button type="button" class="small" id="matchDrop" hidden>Start over</button>
       </div>
 
       <div class="card" id="editCard" hidden>
@@ -117,6 +130,11 @@
         <div class="seg" id="editTools">
           <button type="button" data-tool="move">✋ Move</button>
           <button type="button" data-tool="erase">🧽 Erase</button>
+        </div>
+        <h3>Board size</h3>
+        <div class="size-row">
+          <div class="size"><button type="button" data-size="sizeW" data-by="-1" aria-label="One column fewer">−</button><input type="text" inputmode="numeric" id="sizeW" maxlength="2" autocomplete="off" aria-label="Columns"><button type="button" data-size="sizeW" data-by="1" aria-label="One column more">+</button><span>wide</span></div>
+          <div class="size"><button type="button" data-size="sizeH" data-by="-1" aria-label="One row fewer">−</button><input type="text" inputmode="numeric" id="sizeH" maxlength="2" autocomplete="off" aria-label="Rows"><button type="button" data-size="sizeH" data-by="1" aria-label="One row more">+</button><span>tall</span></div>
         </div>
         <h3>White pieces</h3>
         <div class="palette" id="paletteW"></div>
@@ -131,7 +149,10 @@
         </div>
         <div class="edit-row">
           <button type="button" id="editClear" title="Remove every piece">Clear board</button>
-          <button type="button" id="editDefault" title="Put the normal chess starting position back">↺ Return to default</button>
+          <button type="button" id="editFill" title="Line up both armies to fit this size">Line up pieces</button>
+        </div>
+        <div class="edit-row one">
+          <button type="button" id="editDefault" title="Put the normal chess board and starting position back">↺ Return to default</button>
         </div>
         <div class="edit-row">
           <button type="button" id="editCancel">Cancel</button>
@@ -140,6 +161,7 @@
       </div>
 
       <div class="card grow" id="playCard">
+        <div class="match-bar" id="matchBar" hidden></div>
         <div class="status" id="status">Pick a bot and press New game.</div>
         <button id="nextBtn" class="primary next-btn" hidden>Next ▶</button>
         <div class="coach" id="coach"></div>
@@ -169,11 +191,28 @@
       <div class="modal-icon" id="modalIcon"></div>
       <h2 id="modalTitle"></h2>
       <p id="modalText"></p>
+      <div class="match-news" id="modalMatch" hidden></div>
       <div id="modalStats"></div>
       <button id="modalPgn" type="button" class="pgn-copy" title="Copy this game as a PGN">📋 Copy PGN</button>
       <div class="modal-actions">
         <button id="modalMenu">Menu</button>
         <button id="modalAgain" class="primary">Rematch</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" id="matchModal" hidden>
+    <div class="modal-card" role="dialog" aria-labelledby="matchTitle">
+      <div class="modal-icon">🎯</div>
+      <h2 id="matchTitle">Your estimated Elo</h2>
+      <div class="match-elo" id="matchElo"></div>
+      <p id="matchRange"></p>
+      <div class="match-score" id="matchScore"></div>
+      <ol class="match-list" id="matchList"></ol>
+      <p class="match-hint" id="matchHint"></p>
+      <div class="modal-actions">
+        <button type="button" id="matchMenu">Menu</button>
+        <button type="button" id="matchAgain" class="primary">Play again</button>
       </div>
     </div>
   </div>

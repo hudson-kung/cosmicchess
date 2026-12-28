@@ -3,6 +3,8 @@ const { spawn } = require('child_process');
 const os = require('os');
 
 const FEN = /^[pnbrqkPNBRQK1-8/]{8,72} [wb] (-|[KQkq]{1,4}) (-|[a-h][1-8]) \d{1,4} \d{1,5}$/;
+// Stockfish itself must never be sent another size of board: it would read it wrongly.
+const eightByEight = fen => { const rows = fen.split(' ')[0].split('/'); return rows.length === 8 && rows.every(r => [...r].reduce((n, x) => n + (+x || 1), 0) === 8); };
 const MOVE = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
 const MATE = 100000; // how engine.js scores checkmate
 const mateScore = n => (n > 0 ? MATE - 2 * n + 1 : -MATE - 2 * n); // mate in n moves, from the side to move's view
@@ -90,7 +92,7 @@ function createStockfish(exe, { threads, hash }) {
     // lines: how many of the best moves to score (1 or 2) }.
     // Gives { uci, score, depth, lines: [{ uci, score, depth }, …] }, { error: 'board' or 'start' }, or null if it was cancelled.
     go(req) {
-      const ok = req && FEN.test(req.fen) && Array.isArray(req.moves) && req.moves.length < 3000 && req.moves.every(m => MOVE.test(m));
+      const ok = req && FEN.test(req.fen) && eightByEight(req.fen) && Array.isArray(req.moves) && req.moves.length < 3000 && req.moves.every(m => MOVE.test(m));
       if (!ok) return Promise.resolve({ error: 'board' });
       const job = { game: String(req.game), fen: req.fen, moves: req.moves.slice(), lines: req.lines === 2 ? 2 : 1, ms: Math.max(50, Math.min(20000, Math.round(+req.ms) || 1000)) };
       const asked = epoch;

@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const C = CosmicChessModule();
-  const { WHITE, BLACK, PAWN, KING } = C;
+  const { WHITE, BLACK, PAWN, KING, AMAZON } = C;
   const $ = id => document.getElementById(id);
 
   // Ratings are on the same scale as the Custom bot: each fixed bot uses the same settings
@@ -39,6 +39,9 @@
   const CUSTOM = { name: 'Custom', initials: 'Cu', color: '#22a39a', level: 3, custom: true,
     desc: 'Pick its rating, from 100 to 3500.', opts: {} };
   BOTS.push(CUSTOM);
+  // Whoever you are matched with in Matchmaking. seatRival() gives it a name and a rating for each game; it is on no list of bots.
+  const RIVAL = { name: 'Rival', initials: '?', color: '#8b7bff', level: 3, elo: 1000, rival: true, desc: '', opts: {} };
+  BOTS.push(RIVAL);
   const ELO_MIN = 100, ELO_MAX = 3500;
   const ELO_WEAK = [ // [rating, randomChance, depth, noise]
     [100, 0.65, 1, 450], [400, 0.35, 1, 260], [700, 0.15, 2, 160],
@@ -86,13 +89,21 @@
   const CROWN = 'M16.9 41.4L29.6 74H70.4L83.1 41.4L83 35.5L80.5 34.5L76.3 38.4L65.8 49.5L65 24.5L63.5 18H60L57 24.5L50 44L43 24.5L40 18H36.5L35 24.5L34.2 49.5L23.7 38.4L19.5 34.5L17 35.5z';
   const TIPS = [[17.8, 33.7], [38.2, 17.2], [61.8, 17.2], [82.2, 33.7]];
   const DOME = 'M20.2 91V85C20.2 77 23 73.7 30 73C43 71.7 57 71.7 70 73C77 73.7 79.8 77 79.8 85V91z';
+  // Resizes and moves a path that only uses M, L, C, Q and Z with whole points.
+  const place = (path, scale, dx, dy) => path.replace(/(-?[\d.]+) (-?[\d.]+)/g, (_, x, y) => `${+(x * scale + dx).toFixed(2)} ${+(y * scale + dy).toFixed(2)}`);
+  // The amazon: a smaller crown on the same dome, in front of a knight's head.
+  const AMAZON_CROWN = 'M19 65L28.5 78L71.5 78L81 65L81.5 60.5L76.5 62.5L66.2 69L65.6 51L63.5 46L57.5 46L55.6 51.5L50 63.5L44.4 51.5L42.5 46L36.5 46L34.4 51L33.8 69L23.5 62.5L18.5 60.5z';
+  const AMAZON_TIPS = [[19.5, 59], [39.2, 45], [60.8, 45], [80.5, 59]];
+  const AMAZON_DOME = 'M21 91L21 86.5C21 79 23.5 76.4 30 75.8C43 74.6 57 74.6 70 75.8C76.5 76.4 79 79 79 86.5L79 91z';
+  const HORSE = 'M31 77C31 65 49 61 50 47C45 51 39 51 34 53C31 59 24 61 19 57C14 53 15 47 18.5 42C22 36 23 31 28 25.5C29 20 30 15 31 9.5C37 11 42 14.5 45 18.5C65 20 78 36 77 60C76.8 67 76 72 74 77z';
+  const HORSE_BOOK = 'M30 13C32 15 34 18 35 21.5L42 21.5C43 18 46 15 48.5 13C49.5 15.5 50.5 18 50.5 21.5C75 22 87.5 45 87.5 88L33 88C33 76 43 72 49 64C52 59 52.5 53 52 47C46 55 38 58 33 63C30 66 29 70 25.5 71L23.5 68C20 70 15 68 13 64C11 58 14 53 17 48C22 40 24 32 28.5 27C29.5 22 28 17 30 13z';
   const MODERN_SHAPES = [
     null,
     // pawn
     { solid: '<path d="M42 50C42 62 37 69 28 77H72C63 69 58 62 58 50z"/>' + FOOT + rim(33, 46, 34, 8.5) + '<circle cx="50" cy="33" r="15.5"/>',
       over: '<path class="pc-shade" d="M42 54.5h16c.1 2 .4 3.6.8 5.2-5 1.8-12.6 1.8-17.6 0 .4-1.6.7-3.2.8-5.2z"/>' + FOOT_SHADE },
     // knight
-    { solid: FOOT + '<path d="M31 77C31 65 49 61 50 47C45 51 39 51 34 53C31 59 24 61 19 57C14 53 15 47 18.5 42C22 36 23 31 28 25.5C29 20 30 15 31 9.5C37 11 42 14.5 45 18.5C65 20 78 36 77 60C76.8 67 76 72 74 77z"/>',
+    { solid: FOOT + `<path d="${HORSE}"/>`,
       over: '<path class="pc-shade" d="M45 18.5C65 20 78 36 77 60C76.8 67 76 72 74 75H63C70 56 66 32 45 18.5z"/>' + FOOT_SHADE +
         '<circle class="pc-cut" cx="36.5" cy="32.5" r="3.4"/><circle class="pc-cut" cx="22" cy="50" r="1.9"/>' },
     // bishop
@@ -113,6 +124,12 @@
         '<path d="M46 5.5h8a1.5 1.5 0 0 1 1.5 1.5v4.5H60a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5h-4.5V32h-11V20.5H40a1.5 1.5 0 0 1-1.5-1.5v-6a1.5 1.5 0 0 1 1.5-1.5h4.5V7A1.5 1.5 0 0 1 46 5.5z"/>' +
         '<path d="M50 34C55 25 69 22 78 30C88 40 81 52 73.5 61a6 6 0 0 1-4.5 3H31a6 6 0 0 1-4.5-3C19 52 12 40 22 30C31 22 45 25 50 34z"/>',
       over: '<path class="pc-shade" d="M29.3 64h41.4c-.6 1.8-1 3.4-1 5H30.3c0-1.6-.4-3.2-1-5z"/>' + FOOT_SHADE + '<path class="pc-slit" d="M50 38V52"/>' },
+    // amazon: `back` is drawn first, with an outline of its own
+    { back: { solid: `<path d="${place(HORSE, 0.97, -4.5, -2.5)}"/>`,
+        over: `<path class="pc-shade" d="${place('M45 18.5C65 20 78 36 77 60C76.8 67 76 72 74 75L63 75C70 56 66 32 45 18.5z', 0.97, -4.5, -2.5)}"/><circle class="pc-cut" cx="31" cy="29" r="3.4"/>` },
+      solid: `<path d="${AMAZON_CROWN}"/>` + AMAZON_TIPS.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="7"/>`).join('') + `<path d="${AMAZON_DOME}"/>`,
+      over: AMAZON_TIPS.map(([x, y]) => `<path class="pc-shade" d="M${x + 2.2} ${y - 6.7}A7 7 0 0 1 ${x + 2.2} ${y + 6.7}C${x - 0.4} ${y + 3.4} ${x + 4.7} ${y - 1.7} ${x + 2.2} ${y - 6.7}z"/>`).join('') +
+        '<path class="pc-shade" d="M81 65L71.5 78H55C66 74 73 68 76.5 62.5zM21 85.5H79V91H21z"/><path class="pc-rim" d="M24.8 77.8C26.3 76.4 28 76 30 75.8C43 74.6 57 74.6 70 75.8C72 76 73.7 76.4 75.2 77.8"/>' },
   ];
   // The classic set: flat black and white, as printed in chess books. `w` and `b` are the details only one colour has.
   const CROWN_BAND = '<path class="pc-fill" d="M22.5 67C38 60.5 62 60.5 77.5 67V85C62 92.5 38 92.5 22.5 85z"/>' +
@@ -122,7 +139,7 @@
     // pawn
     { solid: '<path class="pc-fill" d="M50 13.5C44 13.5 40 18 40 23.5C40 26 41 28.5 42.5 30.5C37 33 33.5 38 33.5 43.5C33.5 48.5 36 52.5 40 55.5C28 60 21 72 21 88H79C79 72 72 60 60 55.5C64 52.5 66.5 48.5 66.5 43.5C66.5 38 63 33 57.5 30.5C59 28.5 60 26 60 23.5C60 18 56 13.5 50 13.5z"/>' },
     // knight
-    { solid: '<path class="pc-fill" d="M30 13C32 15 34 18 35 21.5H42C43 18 46 15 48.5 13C49.5 15.5 50.5 18 50.5 21.5C75 22 87.5 45 87.5 88H33C33 76 43 72 49 64C52 59 52.5 53 52 47C46 55 38 58 33 63C30 66 29 70 25.5 71L23.5 68C20 70 15 68 13 64C11 58 14 53 17 48C22 40 24 32 28.5 27C29.5 22 28 17 30 13z"/>' +
+    { solid: `<path class="pc-fill" d="${HORSE_BOOK}"/>` +
         '<ellipse class="pc-cut" cx="32.5" cy="34" rx="2.6" ry="4.4" transform="rotate(25 32.5 34)"/><circle class="pc-cut" cx="20.5" cy="57.5" r="2.5"/>',
       w: '<path class="pc-line" d="M52 47C53.5 44.5 54.5 42 55 38.5"/><circle class="pc-cut" cx="25" cy="64" r="1.7"/>',
       b: '<path class="pc-line" style="stroke-width:4.5" d="M57 27.5C72 32 81.5 52 82 85"/>' },
@@ -144,6 +161,12 @@
     { solid: '<path class="pc-edge" d="M50 6V24M42 12.5H58"/><path class="pc-fill" d="M50 53C50 53 59 40 59 31.5C59 25.5 55 22 50 22C45 22 41 25.5 41 31.5C41 40 50 53 50 53z"/>' +
         '<path class="pc-fill" d="M50 64V52C46 41 36 31.5 25 32C13 32.5 6 41 7 50C8 59 17 62 22.5 67zM50 64V52C54 41 64 31.5 75 32C87 32.5 94 41 93 50C92 59 83 62 77.5 67z"/>' + CROWN_BAND,
       b: '<path class="pc-line" d="M50 60V52C46 43 36.5 35.5 25.5 36C16 36.5 10.5 43 11.3 49.5C12 55.5 18.5 58.5 24 63M50 60V52C54 43 63.5 35.5 74.5 36C84 36.5 89.5 43 88.7 49.5C88 55.5 81.5 58.5 76 63M23.5 67C38 61 62 61 76.5 67"/>' },
+    // amazon
+    { solid: `<path class="pc-fill" d="${place(HORSE_BOOK, 0.88, -3.5, -5)}"/><ellipse class="pc-cut" cx="25.1" cy="24.9" rx="2.4" ry="4.1" transform="rotate(25 25.1 24.9)"/>` +
+        AMAZON_TIPS.map(([x, y]) => `<circle class="pc-fill" cx="${x}" cy="${y}" r="6.7"/>`).join('') + `<path class="pc-fill" d="${AMAZON_CROWN}"/>` +
+        AMAZON_TIPS.map(([x, y]) => `<circle class="pc-in" cx="${x}" cy="${y}" r="5"/>`).join('') + `<path class="pc-fill" d="${AMAZON_DOME}"/>`,
+      b: AMAZON_TIPS.map(([x, y]) => `<circle class="pc-line" style="stroke-width:2.2" cx="${x}" cy="${y}" r="5.8"/>`).join('') +
+        '<path class="pc-line" style="stroke-width:2.4" d="M24.5 65.5L36.2 72.3L37 52.2M42 51.8L50 68.3L58 51.8M63 52.2L63.8 72.3L75.5 65.5"/><path class="pc-line" d="M25.5 81C27 79.3 29 78.8 32 78.6C44 77.6 56 77.6 68 78.6C71 78.8 73 79.3 74.5 81"/>' },
   ];
   // The piece sets. art: what is inside the svg. style: its colours, for the selector `at` and the gradient `id`.
   // chips: [fill colours, edge] for the bits that fly off a captured piece in clips.
@@ -161,7 +184,7 @@
     },
     modern: {
       name: 'Chess.com',
-      art: type => `<g class="pc-edge">${MODERN_SHAPES[type].solid}</g><g class="pc-fill">${MODERN_SHAPES[type].solid}</g>${MODERN_SHAPES[type].over}`,
+      art: type => [MODERN_SHAPES[type].back, MODERN_SHAPES[type]].map(p => (p ? `<g class="pc-edge">${p.solid}</g><g class="pc-fill">${p.solid}</g>${p.over}` : '')).join(''),
       style: (at, id, c) => {
         const [edge, shade, cut] = c === 'w' ? ['#6f6c69', '#c9c6c2', '#6a6764'] : ['#262422', '#3a3735', '#d3d0cc'];
         return `${at} .pc-edge{fill:${edge};stroke:${edge};stroke-width:4;stroke-linejoin:round}${at} .pc-fill{fill:url(#${id})}` +
@@ -211,8 +234,9 @@
     return '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 100 100"><defs>' + pieceGradient('g', S.stops[c]) +
       `</defs><style>${S.style('svg', 'g', c)}</style>${S.art(type, c)}</svg>`;
   };
-  const PIECE_NAME = ['', 'pawn', 'knight', 'bishop', 'rook', 'queen', 'king'];
-  const VALUE = [0, 1, 3, 3, 5, 9, 0];
+  const PIECE_NAME = ['', 'pawn', 'knight', 'bishop', 'rook', 'queen', 'king', 'amazon'];
+  const VALUE = [0, 1, 3, 3, 5, 9, 0, 12];
+  const BY_VALUE = [PAWN, 2, 3, 4, 5, AMAZON, KING]; // the order pieces are listed in
 
   const store = {
     get(k, d) { try { const v = localStorage.getItem('cosmicchess.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -222,8 +246,8 @@
   // Your own bots: a name you typed on top of a real bot, which does the playing.
   // Saved as [{ id, name, base, shown }], where base is the real bot's name and shown is the rating to display
   // (null for the real bot's own). The shown rating is only a label: it never changes how the bot plays.
-  const REAL_BOTS = BOTS.filter(b => !b.custom);
-  const botKey = b => (b.custom ? 'Custom' : b.mine ? `mine:${b.id}` : b.name); // how a choice of bot is remembered
+  const REAL_BOTS = BOTS.filter(b => !b.custom && !b.rival);
+  const botKey = b => (b.custom ? 'Custom' : b.rival ? 'rival' : b.mine ? `mine:${b.id}` : b.name); // how a choice of bot is remembered
   const BOT_COLORS = ['#e0567a', '#3f8efc', '#2fa66a', '#d9822b', '#9b5de5', '#1f9fb5', '#c2477f', '#6a7bff'];
   const RATING = /^-?\d{1,6}$/;
   function myBot({ id, name, base, shown }) {
@@ -289,7 +313,7 @@
     customFen: null, edit: null,
   };
   // The position new games start from.
-  const boardFen = () => G.customFen || C.START_FEN;
+  const boardFen = () => (G.mode === 'match' ? C.START_FEN : G.customFen || C.START_FEN); // a rating only means something on the normal board
 
   // ---------------- Engine workers (one plays, one reviews moves) ----------------
   let reqSeq = 0;
@@ -297,7 +321,7 @@
     const eng = { w: null, pending: new Map() };
     eng.start = () => {
       try {
-        const src = `const C = (${CosmicChessModule.toString()})();\n(${cosmicWorkerMain.toString()})(C);`;
+        const src = `${CosmicChessModule.toString()}\n(${cosmicWorkerMain.toString()})(CosmicChessModule());`;
         eng.w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
         eng.w.onmessage = e => {
           const cb = eng.pending.get(e.data.id);
@@ -318,11 +342,11 @@
       setTimeout(() => {
         if (!eng.pending.has(id)) return;
         eng.pending.delete(id);
-        const pos = new C.Position(msg.startFen);
+        const pos = C.position(msg.startFen);
         for (const u of msg.moves) pos.makeMove(pos.moveFromUci(u));
-        if (msg.type === 'analyze') return cb(C.analyze(pos, msg.opts));
-        if (msg.type === 'compare') return cb(C.compare(pos, msg.played, msg.other, msg.timeMs));
-        const r = C.think(pos, msg.opts);
+        if (msg.type === 'analyze') return cb(pos.E.analyze(pos, msg.opts));
+        if (msg.type === 'compare') return cb(pos.E.compare(pos, msg.played, msg.other, msg.timeMs));
+        const r = pos.E.think(pos, msg.opts);
         cb(r && { uci: r.uci, score: r.score, depth: r.depth });
       }, 30);
       return id;
@@ -349,9 +373,9 @@
     const usable = fen => !notForStockfish.has('*') && !notForStockfish.has(fen);
     // The analysis of one position (see C.analyze), or null if Stockfish was stopped or can't do it.
     const judge = async (fen, moves, lines, ms, again) => {
-      const pos = new C.Position(fen);
+      const pos = C.position(fen);
       for (const u of moves) pos.makeMove(pos.moveFromUci(u));
-      const legal = pos.legalMoves(), over = C.settled(pos, legal);
+      const legal = pos.legalMoves(), over = pos.E.settled(pos, legal);
       if (over) return over;
       const r = await STOCKFISH.rate(who, { game: 'ratings', fen, moves, lines: Math.min(lines, legal.length), ms }).catch(() => ({ error: 'start' }));
       if (r && r.error === 'start' && again) return judge(fen, moves, lines, ms, false);
@@ -398,7 +422,7 @@
     return botEngine.ask({ startFen: G.startFen, moves: G.uci.slice(), opts }, cb);
   }
 
-  // Stockfish only takes boards with one king and no more than 8 pawns and 16 pieces a side. On any other, Cosmo plays in its place.
+  // Stockfish only takes 8 by 8 boards without amazons, with one king and no more than 8 pawns and 16 pieces a side. On any other, Cosmo plays in its place.
   let stockfishAsk = 0;
   function askStockfish(opts, cb) {
     const ask = ++stockfishAsk;
@@ -424,7 +448,6 @@
   // ---------------- Move review (brilliant … blunder markers) ----------------
   // Every marker is a coloured circle with a white shape on it, in a 100x100 box. Clips draw the same ones.
   // Shapes only use M, L, C, Q and Z with whole points, so `place` can resize and move them.
-  const place = (path, scale, dx, dy) => path.replace(/(-?[\d.]+) (-?[\d.]+)/g, (_, x, y) => `${+(x * scale + dx).toFixed(2)} ${+(y * scale + dy).toFixed(2)}`);
   const rounded = (r, ...pts) => pts.map(([x, y], i) => { // a shape with straight sides and rounded corners
     const near = ([a, b]) => { const k = r / Math.hypot(a - x, b - y); return `${(x + (a - x) * k).toFixed(2)} ${(y + (b - y) * k).toFixed(2)}`; };
     return `${i ? 'L' : 'M'}${near(pts[(i || pts.length) - 1])}Q${x} ${y} ${near(pts[(i + 1) % pts.length])}`;
@@ -515,7 +538,7 @@
   // Rating works on any line of moves: { startFen, uci, san, analysis }.
   const gameLine = () => ({ startFen: G.startFen, uci: lineUci(), san: lineSan(), analysis: G.analysis });
   function linePosition(line, ply) {
-    const p = new C.Position(line.startFen);
+    const p = C.position(line.startFen);
     for (let k = 0; k < ply; k++) p.makeMove(p.moveFromUci(line.uci[k]));
     return p;
   }
@@ -529,7 +552,7 @@
   }
 
   const isRecapture = ({ san, uci }, j) => {
-    return j > 0 && san[j].includes('x') && san[j - 1].includes('x') && uci[j].slice(2, 4) === uci[j - 1].slice(2, 4);
+    return j > 0 && san[j].includes('x') && san[j - 1].includes('x') && C.uciParts(uci[j])[1] === C.uciParts(uci[j - 1])[1];
   };
 
   function classify(j) {
@@ -542,7 +565,7 @@
   // Material offered by move j (0 if it isn't a sacrifice), worked out once.
   function sacrificeOf(line, j) {
     const B = line.analysis[j + 1];
-    if (B.sac == null) { const pos = linePosition(line, j); B.sac = C.sacrifice(pos, pos.moveFromUci(line.uci[j])); }
+    if (B.sac == null) { const pos = linePosition(line, j); B.sac = pos.E.sacrifice(pos, pos.moveFromUci(line.uci[j])); }
     return B.sac;
   }
 
@@ -650,7 +673,7 @@
     const byColour = G.watch || both();
     const colA = byColour ? WHITE : G.playerColor, colB = colA ^ 1;
     const you = st[colA], bot = st[colB];
-    const headA = byColour ? escapeHtml(sideName(WHITE)) : 'You', headB = byColour ? escapeHtml(sideName(BLACK)) : escapeHtml(BOTS[G.botIdx].name);
+    const headA = byColour ? escapeHtml(sideName(WHITE)) : 'You', headB = byColour ? escapeHtml(sideName(BLACK)) : escapeHtml(foe().name);
     const done = G.marks.filter(Boolean).length;
     el.innerHTML = `<table class="stats"><thead><tr><th></th><th>${headA}</th><th>${headB}</th></tr></thead><tbody>
       <tr class="acc"><td>Accuracy</td><td>${avg(you.acc)}</td><td>${avg(bot.acc)}</td></tr>
@@ -670,10 +693,16 @@
 
   // ---------------- Helpers ----------------
   const flipped = () => (G.playerColor === BLACK) !== G.userFlip;
-  const toDisp = sq => (flipped() ? 63 - sq : sq);
+  const toDisp = sq => (flipped() ? G.pos.board.length - 1 - sq : sq); // its place on screen: 0 is the top left square
+  // The squares of a move written like 'e2e4'.
+  const uciSquares = uci => { const [from, to] = C.uciParts(uci).map(G.pos.E.sqFromName); return { from, to }; };
   const botColor = () => G.playerColor ^ 1;
   // "Both sides" practice: you move for White and Black, and no bot plays.
   const both = () => G.mode === 'both';
+  // Matchmaking: a row of games against bots that get harder when you win and easier when you lose.
+  const matching = () => G.mode === 'match';
+  // The bot you play against in a normal game or in matchmaking.
+  const foe = () => (matching() ? RIVAL : BOTS[G.botIdx]);
   const playerTurn = () => !G.watch && G.started && !G.over && !G.thinking && (both() || G.pos.side === G.playerColor);
   const colorWord = c => (c === WHITE ? 'White' : 'Black');
   const botByName = name => {
@@ -688,7 +717,7 @@
     if (both()) return -1;
     const w = watchBots();
     if (w) return w[color];
-    return color === G.playerColor ? -1 : G.botIdx;
+    return color === G.playerColor ? -1 : BOTS.indexOf(foe());
   };
   // A bot's avatar: its picture if it has one, otherwise its initials on its colour.
   const avatarHtml = b => (b.img
@@ -710,11 +739,11 @@
   const escapeHtml = t => String(t).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 
   function sqFromPoint(x, y) {
-    const r = $('board').getBoundingClientRect();
-    const col = Math.floor(((x - r.left) / r.width) * 8);
-    const row = Math.floor(((y - r.top) / r.height) * 8);
-    if (col < 0 || col > 7 || row < 0 || row > 7) return -1;
-    return toDisp(row * 8 + col); // toDisp is its own inverse
+    const r = $('board').getBoundingClientRect(), { W, H } = G.pos;
+    const col = Math.floor(((x - r.left) / r.width) * W);
+    const row = Math.floor(((y - r.top) / r.height) * H);
+    if (col < 0 || col >= W || row < 0 || row >= H) return -1;
+    return toDisp(row * W + col); // toDisp is its own inverse
   }
 
   // ---------------- Sound ----------------
@@ -735,22 +764,24 @@
 
   // ---------------- Rendering ----------------
   function renderSquares() {
-    const sqEl = $('squares');
+    const sqEl = $('squares'), { W, H } = G.pos;
     sqEl.innerHTML = '';
+    document.documentElement.style.setProperty('--cols', W);
+    document.documentElement.style.setProperty('--rows', H);
     const checkSq = !G.over || G.over.reason === 'checkmate'
       ? (G.pos.inCheck() ? G.pos.kingSq[G.pos.side] : -1) : -1;
     const dotSet = new Set(G.targets);
     // Markers stay on both of the last two moves (yours and the bot's), each on the square it landed on.
     const badgeSquares = new Map();
     for (const j of [G.uci.length - 2, G.uci.length - 1]) {
-      if (j >= 0 && G.marks[j]) badgeSquares.set(C.sqFromName(G.uci[j].slice(2, 4)), j);
+      if (j >= 0 && G.marks[j]) badgeSquares.set(uciSquares(G.uci[j]).to, j);
     }
     const pu = G.uci[G.uci.length - 2];
-    const prevMove = pu ? { from: C.sqFromName(pu.slice(0, 2)), to: C.sqFromName(pu.slice(2, 4)) } : null;
-    for (let d = 0; d < 64; d++) {
-      const sq = toDisp(d), r = sq >> 3, c = sq & 7;
+    const prevMove = pu ? uciSquares(pu) : null;
+    for (let d = 0; d < W * H; d++) {
+      const sq = toDisp(d), r = Math.floor(sq / W), c = sq % W;
       const el = document.createElement('div');
-      el.className = 'sq ' + ((r + c) & 1 ? 'dark' : 'light');
+      el.className = 'sq ' + ((H - r + c) & 1 ? 'dark' : 'light'); // a1 is always dark
       el.dataset.sq = sq;
       if (G.lastMove && (sq === G.lastMove.from || sq === G.lastMove.to)) el.classList.add('last');
       else if (prevMove && (sq === prevMove.from || sq === prevMove.to)) el.classList.add('prev');
@@ -767,17 +798,17 @@
         el.insertAdjacentHTML('beforeend', badgeHtml(markCls(G.marks[j]), 'board-badge' + (G.popped.has(j) ? '' : ' pop')));
         G.popped.add(j);
       }
-      if ((d & 7) === 0) el.insertAdjacentHTML('beforeend', `<span class="coord rank">${8 - r}</span>`);
-      if (d >> 3 === 7) el.insertAdjacentHTML('beforeend', `<span class="coord file">${'abcdefgh'[c]}</span>`);
+      if (d % W === 0) el.insertAdjacentHTML('beforeend', `<span class="coord rank">${H - r}</span>`);
+      if (d >= W * (H - 1)) el.insertAdjacentHTML('beforeend', `<span class="coord file">${String.fromCharCode(97 + c)}</span>`);
       sqEl.appendChild(el);
     }
   }
 
   const pieceEls = new Map();
   function placeEl(el, sq) {
-    const d = toDisp(sq);
-    el.style.left = (d & 7) * 12.5 + '%';
-    el.style.top = (d >> 3) * 12.5 + '%';
+    const d = toDisp(sq), { W, H } = G.pos;
+    el.style.left = (d % W) * 100 / W + '%';
+    el.style.top = Math.floor(d / W) * 100 / H + '%';
   }
 
   function renderPieces(anim) {
@@ -785,7 +816,7 @@
     layer.innerHTML = '';
     pieceEls.clear();
     const b = G.pos.board;
-    for (let sq = 0; sq < 64; sq++) {
+    for (let sq = 0; sq < b.length; sq++) {
       const p = b[sq];
       if (!p) continue;
       const el = document.createElement('div');
@@ -835,7 +866,7 @@
   }
 
   function countPieces(board) {
-    const counts = [[0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0]];
+    const counts = [0, 1].map(() => new Array(8).fill(0));
     for (const p of board) if (p) counts[C.colorOf(p)][C.typeOf(p)]++;
     return counts;
   }
@@ -845,19 +876,19 @@
     // Pieces of the opposite colour that `color` has captured, plus material lead.
     const counts = countPieces(G.pos.board);
     if (startCounts.fen !== G.startFen) {
-      startCounts = { fen: G.startFen, counts: countPieces(new C.Position(G.startFen).board) };
+      startCounts = { fen: G.startFen, counts: countPieces(C.position(G.startFen).board) };
     }
     const opp = color ^ 1;
-    const taken = [0, PAWN, 2, 3, 4, 5, KING].map(t => (t ? Math.max(0, startCounts.counts[opp][t] - counts[opp][t]) : 0));
+    const taken = counts[opp].map((n, t) => Math.max(0, startCounts.counts[opp][t] - n));
     // Big custom armies: too many to line up, so show one of each with a count.
     const compact = taken.reduce((a, b) => a + b, 0) > 15;
     let html = '';
-    for (const t of [PAWN, 2, 3, 4, 5, KING]) {
+    for (const t of BY_VALUE) {
       if (compact && taken[t]) html += `${pieceSvg(t, opp)}<span class="times">×${taken[t]}</span>`;
       else html += pieceSvg(t, opp).repeat(taken[t]);
     }
     let mat = 0;
-    for (let t = 1; t <= 5; t++) mat += VALUE[t] * (counts[color][t] - counts[opp][t]);
+    for (const t of BY_VALUE) mat += VALUE[t] * (counts[color][t] - counts[opp][t]);
     if (mat > 0) html += `<span class="adv">+${mat}</span>`;
     return html;
   }
@@ -910,10 +941,11 @@
   }
 
   function updateStatus() {
-    const bot = BOTS[G.botIdx], note = G.standIn ? ' ' + G.standIn : '';
+    const bot = foe(), note = G.standIn ? ' ' + G.standIn : '';
     if (!G.started) {
       return setStatus(G.mode === 'watch' ? 'Pick two bots and press Start match.'
-        : both() ? 'Press Start board to move for both sides.' : 'Pick a bot and press New game.');
+        : both() ? 'Press Start board to move for both sides.'
+        : matching() ? (matchOn() ? 'Your next opponent is waiting.' : 'Pick how many games and press Find a match.') : 'Pick a bot and press New game.');
     }
     if (both()) {
       if (G.over) {
@@ -951,8 +983,9 @@
     // Bot vs bot: Undo, Hint and Resign make way for Pause and Stop.
     // Both sides: no Resign or Pause; Stop goes back to the menu.
     const w = !!G.watch, practice = both() && G.started;
-    $('hintBtn').hidden = w;
-    $('undoBtn').hidden = w || practice; // ◀ steps back instead
+    // Matchmaking: no Hint or Undo, so the estimate is about you.
+    $('hintBtn').hidden = w || matching();
+    $('undoBtn').hidden = w || practice || matching(); // ◀ steps back instead
     $('resignBtn').hidden = w || practice;
     $('navRow').hidden = !practice;
     $('navFirst').disabled = $('navPrev').disabled = !G.uci.length;
@@ -962,6 +995,7 @@
     $('stopBtn').hidden = !w && !practice;
     $('stopBtn').title = practice ? 'Clear the board and go back to the menu' : 'Stop the match and go back to the menu';
     document.querySelector('.actions').classList.toggle('watching', w || practice);
+    document.querySelector('.actions').classList.toggle('matching', matching());
     $('nextBtn').hidden = !(G.over && G.awaitNext);
     $('pgnCopyBtn').hidden = !(G.started && lineUci().length);
     document.querySelectorAll('.pgn-out').forEach(x => x.remove()); // left from an earlier position
@@ -975,7 +1009,7 @@
     $('setupCard').hidden = inGame || !!G.edit;
     $('editCard').hidden = !G.edit;
     $('playCard').hidden = !!G.edit;
-    $('boardTools').hidden = inGame || !!G.edit;
+    $('boardTools').hidden = inGame || !!G.edit || matching();
     $('defaultBoardBtn').disabled = !G.customFen;
     document.body.classList.toggle('in-game', inGame);
     renderSquares();
@@ -986,6 +1020,8 @@
     renderCoach();
     updateStatus();
     updateButtons();
+    renderMatchBar();
+    renderMatchSetup();
   }
 
   // ---------------- Game flow ----------------
@@ -1002,13 +1038,17 @@
     } else if (both()) {
       G.watch = null;
       G.playerColor = WHITE; // board orientation only
+    } else if (matching()) {
+      G.watch = null;
+      if (!matchOn()) startMatch();
+      seatRival();
     } else {
       G.watch = null;
       const choice = G.colorChoice === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : G.colorChoice;
       G.playerColor = choice === 'w' ? WHITE : BLACK;
     }
     G.startFen = boardFen();
-    G.pos = new C.Position(G.startFen);
+    G.pos = C.position(G.startFen);
     G.uci = []; G.san = []; G.future = []; G.pgn = null;
     G.over = null; G.started = true; G.startedAt = new Date(); G.userFlip = false; G.standIn = '';
     G.histId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -1020,26 +1060,35 @@
     requestReview();
   }
 
+  // Which way round the board is on the menu.
+  function menuColor() {
+    if (matching()) seatRival();
+    else if (G.mode !== 'play') G.playerColor = WHITE;
+    else if (G.colorChoice !== 'r') G.playerColor = G.colorChoice === 'w' ? WHITE : BLACK;
+  }
+
   function goToMenu() {
     cancelEngine();
     G.gameId++;
     resetReview(0);
     G.analysis = []; G.marks = []; G.popped = new Set();
     G.startFen = boardFen();
-    G.pos = new C.Position(G.startFen);
+    G.pos = C.position(G.startFen);
     G.uci = []; G.san = []; G.future = []; G.pgn = null;
     G.started = false; G.over = null; G.userFlip = false; G.watch = null; G.paused = false; G.histId = null;
     G.selected = -1; G.targets = []; G.lastMove = null; G.hint = null; G.evalCp = 0;
-    if (G.mode !== 'play') G.playerColor = WHITE;
-    else if (G.colorChoice !== 'r') G.playerColor = G.colorChoice === 'w' ? WHITE : BLACK;
+    menuColor();
     hidePromo();
     $('modal').hidden = true;
     render();
   }
 
+  // Castling: [where the rook lands, where it came from], a corner.
+  const castledRook = (pos, from, to) => { const row = from - from % pos.W; return to > from ? [to - 1, row + pos.W - 1] : [to + 1, row]; };
+
   function applyMove(m, animate = true) {
     if (G.future.length) {
-      if (G.future[0].uci === C.toUci(m)) G.future.shift();
+      if (G.future[0].uci === G.pos.E.toUci(m)) G.future.shift();
       else {
         G.future = [];
         if (G.pgn) G.pgn.plies = -1; // a new line: the game's ending no longer applies
@@ -1052,11 +1101,11 @@
     const from = C.moveFrom(m), to = C.moveTo(m), flags = C.moveFlags(m);
     const anim = new Map([[to, from]]);
     if (flags & C.F_CASTLE) {
-      const kingside = (to & 7) === 6;
-      anim.set(kingside ? to - 1 : to + 1, kingside ? to + 1 : to - 2);
+      const [at, rook] = castledRook(G.pos, from, to);
+      anim.set(at, rook);
     }
     G.pos.makeMove(m);
-    G.uci.push(C.toUci(m));
+    G.uci.push(G.pos.E.toUci(m));
     G.san.push(san);
     G.lastMove = { from, to };
     G.selected = -1; G.targets = []; G.hint = null;
@@ -1066,6 +1115,7 @@
     G.over = st.over ? st : null;
     G.awaitNext = !!G.over; // the final position stays up until Next is pressed
     saveToHistory();
+    if (G.over) recordMatchGame();
     sound(st.over ? 'end' : st.check ? 'check' : flags & C.F_CAP ? 'cap' : flags & C.F_CASTLE ? 'castle' : 'move');
     render(animate ? anim : null);
     requestReview();
@@ -1116,10 +1166,10 @@
 
   function showGameOver() {
     if (!G.over) return;
-    const bot = BOTS[G.botIdx];
+    const bot = foe();
     const won = G.over.winner === G.playerColor, draw = G.over.winner === -1;
     G.modalCloses = both();
-    $('modalAgain').textContent = G.modalCloses ? 'Keep analysing' : 'Rematch';
+    $('modalAgain').textContent = G.modalCloses ? 'Keep analysing' : !matching() ? 'Rematch' : matchOn() ? `Game ${G.match.games.length + 1} of ${G.match.total}` : 'See my Elo';
     if (G.watch || both()) {
       $('modalIcon').textContent = draw ? '🤝' : '🏆';
       $('modalTitle').textContent = draw ? 'Draw' : `${sideName(G.over.winner)} wins`;
@@ -1128,11 +1178,13 @@
       $('modalTitle').textContent = won ? 'You win!' : draw ? 'Draw' : `${bot.name} wins`;
     }
     $('modalText').textContent = `${G.over.result} · ${G.over.reason[0].toUpperCase() + G.over.reason.slice(1)}`;
+    renderMatchNews();
     $('modal').hidden = false;
     renderStats();
   }
 
   function undo() {
+    if (matching()) return;
     if (both()) { goTo(G.uci.length - 1); return; }
     if ($('undoBtn').disabled) return;
     cancelEngine();
@@ -1173,6 +1225,7 @@
     G.over = { over: true, winner: botColor(), result: botColor() === WHITE ? '1-0' : '0-1', reason: 'resignation' };
     G.awaitNext = false;
     saveToHistory();
+    recordMatchGame();
     sound('end');
     render();
     showGameOver();
@@ -1211,23 +1264,24 @@
   }
 
   // ---------------- PGN import ----------------
-  const PIECE_LETTERS = ' PNBRQK'; // index = piece type
+  const PIECE_LETTERS = ' PNBRQKA'; // index = piece type
   function matchSan(pos, tok) {
     const s = tok.replace(/e\.p\.$/, '').replace(/[+#!?]+/g, '');
     const legal = pos.legalMoves();
     if (/^[O0]-[O0](-[O0])?$/i.test(s)) {
       const long = s.length > 3;
-      return legal.find(m => (C.moveFlags(m) & C.F_CASTLE) && (C.moveTo(m) & 7) === (long ? 2 : 6)) || null;
+      return legal.find(m => (C.moveFlags(m) & C.F_CASTLE) && (C.moveTo(m) < C.moveFrom(m)) === long) || null;
     }
-    const r = s.match(/^([KQRBN])?([a-h])?([1-8])?[x:-]?([a-h][1-8])(?:=?([QRBNqrbn]))?$/);
+    // An x before a square means it was captured. Only very wide boards have a file called x, and it is then followed by something else.
+    const r = s.match(/^([KQRBNA])?((?!x[a-z]\d)[a-z])?(\d{1,2})?[x:-]?([a-z]\d{1,2})(?:=?([QRBNqrbn]))?$/);
     if (!r) return null;
     const type = r[1] ? PIECE_LETTERS.indexOf(r[1]) : PAWN;
     const promo = (r[5] || '').toLowerCase();
     const cands = legal.filter(m => {
-      const u = C.toUci(m);
-      if (u.slice(2, 4) !== r[4] || C.typeOf(pos.board[C.moveFrom(m)]) !== type) return false;
-      if ((r[2] && u[0] !== r[2]) || (r[3] && u[1] !== r[3])) return false;
-      return (u[4] || '') === promo || (!promo && u[4] === 'q'); // no piece named: a queen
+      const [from, to, turned] = C.uciParts(pos.E.toUci(m));
+      if (to !== r[4] || C.typeOf(pos.board[C.moveFrom(m)]) !== type) return false;
+      if ((r[2] && from[0] !== r[2]) || (r[3] && from.slice(1) !== r[3])) return false;
+      return turned === promo || (!promo && turned === 'q'); // no piece named: a queen
     });
     return cands.length === 1 ? cands[0] : null;
   }
@@ -1244,7 +1298,7 @@
     body = body.replace(/\$\d+/g, ' ');
     const fen = headers.FEN || C.START_FEN;
     let pos;
-    try { pos = new C.Position(fen); } catch { return { error: 'The FEN in this PGN is not a valid position.' }; }
+    try { pos = C.position(fen); } catch { return { error: 'The FEN in this PGN is not a valid position.' }; }
     const moves = [];
     for (let tok of body.split(/\s+/)) {
       if (tok[0] === '@') { if (moves.length) moves[moves.length - 1].clk = tok.slice(1); continue; }
@@ -1255,7 +1309,7 @@
         const num = Math.floor(moves.length / 2) + 1;
         return { error: `Couldn't read the move "${tok}" (around move ${num}). Check that the whole PGN was pasted.` };
       }
-      moves.push({ uci: C.toUci(m), san: pos.san(m, pos.legalMoves()) });
+      moves.push({ uci: pos.E.toUci(m), san: pos.san(m, pos.legalMoves()) });
       pos.makeMove(m);
     }
     if (!moves.length) return { error: 'No moves found. Paste the whole PGN, including the move list.' };
@@ -1296,7 +1350,7 @@
     G.pgn = Object.assign(gameInfo(res), { text });
     G.histId = null; // someone else's game, not one played here
     G.startFen = res.fen;
-    G.pos = new C.Position(res.fen);
+    G.pos = C.position(res.fen);
     G.future = res.moves;
     G.playerColor = pgnSide(res.headers);
     G.lastMove = null; G.evalCp = 0;
@@ -1316,18 +1370,19 @@
         .filter(Boolean).join(' · ')
       : `${lineUci().length} moves`;
     $('modalAgain').textContent = 'Step through moves';
+    $('modalMatch').hidden = true;
     $('modal').hidden = false;
     renderStats();
   }
 
   function hint() {
-    if (!playerTurn()) return;
+    if (!playerTurn() || matching()) return;
     setStatus('Finding a good move…');
     $('hintBtn').disabled = true;
     const ply = G.uci.length;
     askEngine(HINT_OPTS, r => {
       if (!r || G.uci.length !== ply || G.over) { updateStatus(); updateButtons(); return; }
-      G.hint = { from: C.sqFromName(r.uci.slice(0, 2)), to: C.sqFromName(r.uci.slice(2, 4)) };
+      G.hint = uciSquares(r.uci);
       renderSquares();
       setStatus(`Hint: try ${G.pos.san(G.pos.moveFromUci(r.uci))}`, 'good');
       updateButtons();
@@ -1381,23 +1436,21 @@
 
   // ---------------- Board editor (custom starting positions) ----------------
   const mkPiece = (color, type) => (color << 3) | type;
-  const START_BOARD = Array.from(new C.Position(C.START_FEN).board);
+  const START_BOARD = C.lineUp();
 
-  // FEN for a hand-made board. Castling is allowed where a side's only king and a rook stand on their usual squares.
-  function fenOf(squares, side) {
-    const p = new C.Position(C.START_FEN);
+  // FEN for a hand-made board, w squares wide and h high. Castling is allowed where a side's only king and a rook stand on their usual squares.
+  function fenOf(squares, side, w, h) {
+    const p = C.position(`${Array(h).fill(w).join('/')} w - - 0 1`);
     p.board = Int8Array.from(squares);
     p.side = side;
-    const has = (sq, color, type) => squares[sq] === mkPiece(color, type) && (type !== KING || p.findKing(color) === sq);
-    p.castling = (has(60, WHITE, KING) ? (has(63, WHITE, 4) ? 1 : 0) | (has(56, WHITE, 4) ? 2 : 0) : 0) |
-      (has(4, BLACK, KING) ? (has(7, BLACK, 4) ? 4 : 0) | (has(0, BLACK, 4) ? 8 : 0) : 0);
+    p.grantCastling();
     return p.fen();
   }
 
   // Why a game can't start from this position, or '' if it can.
   function boardProblem(fen) {
     let p;
-    try { p = new C.Position(fen); } catch { return 'This board can\'t be read.'; }
+    try { p = C.position(fen); } catch { return 'This board can\'t be read.'; }
     const empty = [WHITE, BLACK].filter(c => !p.hasPieces(c));
     if (empty.length) return `${empty.length === 2 ? 'The board is empty' : `${colorWord(empty[0])} has no pieces`}. Each side needs at least one piece to play.`;
     if (p.inCheck(p.side ^ 1)) {
@@ -1416,17 +1469,18 @@
   }
 
   function openEditor() {
-    if (G.started && !G.over) return;
+    if ((G.started && !G.over) || matching()) return;
     goToMenu(); // leave a finished game's board behind
-    const p = new C.Position(boardFen());
-    G.edit = { board: Array.from(p.board), side: p.side, tool: 'move' };
+    const p = C.position(boardFen());
+    // `made` is the board as you last left it by hand: a new size is always worked out from that one, so going smaller and back loses nothing.
+    G.edit = { board: Array.from(p.board), side: p.side, tool: 'move', w: p.W, h: p.H, made: null };
     render();
     renderEditor();
   }
   function closeEditor(save) {
     if (!G.edit) return;
     if (save) {
-      const fen = fenOf(G.edit.board, G.edit.side);
+      const fen = fenOf(G.edit.board, G.edit.side, G.edit.w, G.edit.h);
       if (boardProblem(fen)) return;
       saveCustomFen(fen);
     }
@@ -1439,15 +1493,35 @@
     goToMenu();
   }
 
+  const sameBoard = (a, b) => a.length === b.length && a.every((p, i) => p === b[i]);
+  // Changes the size of the board. Armies nobody has touched line up again to fit. Otherwise your pieces stay where they are,
+  // counted from the middle column and from their own side's edge.
+  function resizeBoard(w, h) {
+    const E = G.edit, fit = n => Math.max(1, Math.min(C.MAX_SIDE, Math.round(n) || 1));
+    w = fit(w); h = fit(h);
+    if (w === E.w && h === E.h) return;
+    const from = E.made = E.made || { board: E.board, w: E.w, h: E.h };
+    if (sameBoard(from.board, C.sized(from.w, from.h).lineUp())) E.board = C.sized(w, h).lineUp();
+    else {
+      const over = (w >> 1) - (from.w >> 1);
+      E.board = new Array(w * h).fill(0);
+      from.board.forEach((p, sq) => {
+        const top = Math.floor(sq / from.w) < from.h / 2, r = Math.floor(sq / from.w) + (top ? 0 : h - from.h), c = sq % from.w + over;
+        if (p && c >= 0 && c < w && r >= 0 && r < h && (h >= from.h || top === r < h / 2)) E.board[r * w + c] = p;
+      });
+    }
+    E.w = w; E.h = h;
+  }
+
   function renderEditor() {
     const E = G.edit;
     if (!E) return;
-    const fen = fenOf(E.board, E.side), counts = countPieces(E.board);
-    G.pos = new C.Position(fen);
+    const fen = fenOf(E.board, E.side, E.w, E.h), counts = countPieces(E.board);
+    G.pos = C.position(fen);
     renderSquares();
     renderPieces();
     for (const [id, color] of [['paletteW', WHITE], ['paletteB', BLACK]]) {
-      $(id).innerHTML = [KING, 5, 4, 3, 2, PAWN].map(t => {
+      $(id).innerHTML = BY_VALUE.slice().reverse().map(t => {
         const key = mkPiece(color, t), label = `${colorWord(color)} ${PIECE_NAME[t]}`;
         return `<button type="button" data-tool="${key}" class="${E.tool === key ? 'active' : ''}" title="${label}" aria-label="${label}, ${counts[color][t]} on the board">` +
           `${pieceSvg(t, color)}<span class="n">${counts[color][t]}</span></button>`;
@@ -1455,6 +1529,11 @@
     }
     document.querySelectorAll('#editTools button').forEach(b => b.classList.toggle('active', b.dataset.tool === E.tool));
     document.querySelectorAll('#firstSeg button').forEach(b => b.classList.toggle('active', +b.dataset.side === E.side));
+    for (const [id, n] of [['sizeW', E.w], ['sizeH', E.h]]) {
+      if (document.activeElement !== $(id)) $(id).value = n; // not while it is being typed
+      document.querySelector(`[data-size="${id}"][data-by="-1"]`).disabled = n <= 1;
+      document.querySelector(`[data-size="${id}"][data-by="1"]`).disabled = n >= C.MAX_SIDE;
+    }
     const problem = boardProblem(fen);
     $('editRules').innerHTML = [WHITE, BLACK].map(c => {
       const kings = counts[c][KING];
@@ -1466,7 +1545,8 @@
       : E.tool === 'erase' ? 'Click or drag over pieces to remove them.' : 'Click or drag across squares to place this piece.');
     $('editMsg').classList.toggle('bad', !!problem);
     $('editDone').disabled = !!problem;
-    $('editDefault').disabled = E.side === WHITE && E.board.every((p, i) => p === START_BOARD[i]);
+    $('editDefault').disabled = E.side === WHITE && E.w === C.W && E.h === C.H && sameBoard(E.board, START_BOARD);
+    $('editFill').disabled = sameBoard(E.board, C.sized(E.w, E.h).lineUp());
   }
 
   let editDrag = null;
@@ -1484,11 +1564,12 @@
     const tool = e.button === 2 || E.tool === 'erase' ? 0 : +E.tool;
     editDrag = { paint: tool && E.board[sq] === tool ? 0 : tool, x: e.clientX, y: e.clientY };
     E.board[sq] = editDrag.paint;
+    E.made = null;
     renderEditor();
   }
   function editMove(e) {
     if (!editDrag) return;
-    const r = board.getBoundingClientRect(), size = r.width / 8;
+    const r = board.getBoundingClientRect(), size = r.width / G.pos.W;
     if (editDrag.el) {
       editDrag.el.classList.add('dragging');
       editDrag.el.style.left = (e.clientX - r.left - size / 2) + 'px';
@@ -1503,6 +1584,7 @@
       const sq = sqFromPoint(editDrag.x + (dx * i) / steps, editDrag.y + (dy * i) / steps);
       if (sq < 0 || G.edit.board[sq] === editDrag.paint) continue;
       G.edit.board[sq] = editDrag.paint;
+      G.edit.made = null;
       changed = true;
     }
     editDrag.x = e.clientX; editDrag.y = e.clientY;
@@ -1517,6 +1599,7 @@
       const to = sqFromPoint(e.clientX, e.clientY), piece = E.board[d.from];
       E.board[d.from] = 0;
       if (to >= 0) E.board[to] = piece;
+      if (to !== d.from) E.made = null;
     }
     renderEditor();
   }
@@ -1526,11 +1609,35 @@
     if (!btn || !E) return;
     if (btn.dataset.tool) E.tool = /^\d+$/.test(btn.dataset.tool) ? +btn.dataset.tool : btn.dataset.tool;
     else if (btn.dataset.side) E.side = +btn.dataset.side;
-    else if (btn.id === 'editClear') E.board = E.board.map(() => 0);
-    else if (btn.id === 'editDefault') { E.board = START_BOARD.slice(); E.side = WHITE; }
+    else if (btn.dataset.size) resizeBoard(E.w + (btn.dataset.size === 'sizeW' ? +btn.dataset.by : 0), E.h + (btn.dataset.size === 'sizeH' ? +btn.dataset.by : 0));
+    else if (btn.id === 'editClear') { E.board = E.board.map(() => 0); E.made = null; }
+    else if (btn.id === 'editFill') { E.board = C.sized(E.w, E.h).lineUp(); E.made = null; }
+    else if (btn.id === 'editDefault') Object.assign(E, { board: START_BOARD.slice(), side: WHITE, w: C.W, h: C.H, made: null });
     else return;
     renderEditor();
   });
+  // The size can be typed too. It applies once it is a size that exists; leaving the box puts the real one back.
+  for (const id of ['sizeW', 'sizeH']) {
+    $(id).max = C.MAX_SIDE;
+    $(id).addEventListener('input', e => {
+      const digits = e.target.value.replace(/\D/g, ''), n = +digits;
+      e.target.value = digits;
+      if (!G.edit || n < 1) return;
+      resizeBoard(id === 'sizeW' ? n : G.edit.w, id === 'sizeH' ? n : G.edit.h);
+      renderEditor();
+    });
+    $(id).addEventListener('blur', () => { if (G.edit) $(id).value = id === 'sizeW' ? G.edit.w : G.edit.h; });
+    $(id).addEventListener('focus', e => e.target.select());
+    $(id).addEventListener('keydown', e => {
+      const by = { ArrowUp: 1, ArrowDown: -1 }[e.key];
+      if (e.key === 'Enter') e.target.blur();
+      if (!by || !G.edit) return;
+      e.preventDefault();
+      resizeBoard(G.edit.w + (id === 'sizeW' ? by : 0), G.edit.h + (id === 'sizeH' ? by : 0));
+      renderEditor();
+      e.target.value = id === 'sizeW' ? G.edit.w : G.edit.h;
+    });
+  }
   $('editDone').onclick = () => closeEditor(true);
   $('editCancel').onclick = () => closeEditor(false);
   $('editBoardBtn').onclick = openEditor;
@@ -1564,7 +1671,7 @@
     if (!drag) return;
     if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4) return;
     drag.moved = true;
-    const r = board.getBoundingClientRect(), size = r.width / 8;
+    const r = board.getBoundingClientRect(), size = r.width / G.pos.W;
     drag.el.classList.add('dragging');
     drag.el.style.left = (e.clientX - r.left - size / 2) + 'px';
     drag.el.style.top = (e.clientY - r.top - size / 2) + 'px';
@@ -1603,6 +1710,7 @@
     const box = $('bots');
     box.innerHTML = '';
     BOTS.forEach((b, i) => {
+      if (b.rival) return;
       const btn = document.createElement('button');
       btn.className = 'bot' + (b.super ? ' super' : '') + (i === G.botIdx ? ' active' : '');
       const desc = b.custom ? `Pick its rating · ${eloTier(b.elo)}` : b.desc;
@@ -1655,30 +1763,31 @@
   function customEloSet(typed) {
     store.set('elo', CUSTOM.elo);
     if (typed !== true) { renderBotList(); renderBars(); } // already done while typing, and a click on a bot must not lose its button
-    if (G.started && !G.over && G.uci.length && BOTS[G.botIdx].custom) {
+    if (G.started && !G.over && G.uci.length && G.mode === 'play' && BOTS[G.botIdx].custom) {
       setStatus(`Custom bot is now rated ${CUSTOM.elo}. It applies from its next move.`);
     }
   }
 
   // Setup screen: "You vs bot" shows the bot list and colour choice; "Bot vs bot" shows two bot pickers.
   function renderSetup() {
-    const watch = G.mode === 'watch', practice = both();
+    const watch = G.mode === 'watch', practice = both(), match = matching();
     document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('active', b.dataset.mode === G.mode));
     document.querySelectorAll('#speedSeg button').forEach(b => b.classList.toggle('active', b.dataset.speed === G.speed));
-    $('setupTitle').textContent = watch ? 'Choose the bots' : practice ? 'Play both sides' : 'Choose your opponent';
-    $('bots').hidden = watch || practice;
-    $('newBotBtn').hidden = practice;
+    $('setupTitle').textContent = watch ? 'Choose the bots' : practice ? 'Play both sides' : match ? 'Matchmaking' : 'Choose your opponent';
+    $('bots').hidden = watch || practice || match;
+    $('newBotBtn').hidden = practice || match;
     $('watchBox').hidden = !watch;
     $('bothNote').hidden = !practice;
     $('pgnBox').hidden = !practice;
-    $('playAsBox').hidden = watch || practice;
+    $('playAsBox').hidden = watch || practice || match;
     $('newGameBtn').textContent = watch ? 'Start match' : practice ? 'Start board' : 'New game';
-    const opts = BOTS.map((b, i) => `<option value="${botKey(b)}">${b.custom ? 'Custom bot' : escapeHtml(b.name)} · ${b.elo}</option>`).join('');
+    renderMatchSetup();
+    const opts = BOTS.filter(b => !b.rival).map(b => `<option value="${botKey(b)}">${b.custom ? 'Custom bot' : escapeHtml(b.name)} · ${b.elo}</option>`).join('');
     for (const [id, key] of [['whiteBotSel', 'w'], ['blackBotSel', 'b']]) {
       $(id).innerHTML = opts;
       $(id).value = botKey(BOTS[botByName(G.watchPick[key])]);
     }
-    const usesCustom = watch ? [G.watchPick.w, G.watchPick.b].includes('Custom') : !practice && BOTS[G.botIdx].custom;
+    const usesCustom = watch ? [G.watchPick.w, G.watchPick.b].includes('Custom') : !practice && !match && BOTS[G.botIdx].custom;
     $('eloBox').hidden = !usesCustom;
   }
   // ---- Making your own bots ----
@@ -1782,9 +1891,7 @@
       if (G.started && !G.over) return;
       G.mode = b.dataset.mode;
       store.set('mode', G.mode);
-      if (G.started) goToMenu(); // leave a finished game's board behind
-      if (G.mode !== 'play') G.playerColor = WHITE;
-      else if (G.colorChoice !== 'r') G.playerColor = G.colorChoice === 'w' ? WHITE : BLACK;
+      goToMenu(); // leave a finished game's board behind
       renderSetup();
       render();
     };
@@ -1852,7 +1959,7 @@
   $('resignBtn').onclick = resign;
   $('flipBtn').onclick = () => { G.userFlip = !G.userFlip; render(); };
   // End-of-game buttons: Rematch = same bot and colour setting again; Menu = back to the picker.
-  $('modalAgain').onclick = () => { if (G.modalCloses) $('modal').hidden = true; else newGame(); };
+  $('modalAgain').onclick = () => { if (G.modalCloses) $('modal').hidden = true; else if (matching() && !matchOn()) showMatchResult(); else newGame(); };
   $('navFirst').onclick = () => goTo(0);
   $('navPrev').onclick = () => goTo(G.uci.length - 1);
   $('navNext').onclick = () => goTo(G.uci.length + 1);
@@ -1865,7 +1972,7 @@
   });
   $('modalMenu').onclick = goToMenu;
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { $('modal').hidden = true; $('themePop').hidden = true; if (!clip.job) closeClip(); closeBotMaker(); closeHistory(); deselect(); }
+    if (e.key === 'Escape') { $('modal').hidden = true; $('themePop').hidden = true; if (!clip.job) closeClip(); closeBotMaker(); closeHistory(); $('matchModal').hidden = true; deselect(); }
     const typing = /^(TEXTAREA|INPUT|SELECT)$/.test((e.target && e.target.tagName) || '');
     if (both() && G.started && !typing && $('modal').hidden && $('clipModal').hidden && $('histModal').hidden) {
       const step = { ArrowLeft: G.uci.length - 1, ArrowRight: G.uci.length + 1, Home: 0, End: lineUci().length }[e.key];
@@ -1985,6 +2092,172 @@
   $('modalPgn').onclick = e => copyPgn(e.currentTarget);
   $('pgnCopyBtn').onclick = e => copyPgn(e.currentTarget);
 
+  // ---------------- Matchmaking ----------------
+  // G.match is the run being played, saved after every game so it survives closing the app:
+  // { total, games: [{ name, elo, score, reason }], next: { name, elo, color }, step, dir, last }. score is 1, 0.5 or 0.
+  // step is how far the next bot's rating moves, dir which way it last moved, last the id of the newest game counted.
+  const MATCH_MIN = 3, MATCH_MAX = 50, MATCH_STEP = 300;
+  const RIVALS = ['Nova', 'Lyra', 'Vega', 'Rigel', 'Altair', 'Sirius', 'Io', 'Titan', 'Juno', 'Ceres', 'Zephyr', 'Astra', 'Draco', 'Halley', 'Kepler',
+    'Cassini', 'Luna', 'Mira', 'Phobos', 'Europa', 'Callisto', 'Triton', 'Antares', 'Andromeda', 'Polaris', 'Eclipse', 'Rhea', 'Oberon', 'Pandora', 'Solstice'];
+  const within = (lo, x, hi) => Math.max(lo, Math.min(hi, x));
+  const matchElo = x => within(ELO_MIN, Math.round(x / 10) * 10, ELO_MAX);
+  const matchOn = () => !!G.match && G.match.games.length < G.match.total;
+  const matchPrefs = () => ({ total: within(MATCH_MIN, Math.round(+store.get('matchGames', 5)) || 5, MATCH_MAX),
+    first: within(ELO_MIN, Math.round(+store.get('matchFirst', 1000)) || 1000, ELO_MAX) });
+  {
+    const m = store.get('match', null);
+    if (m && Array.isArray(m.games) && m.next && m.next.elo >= ELO_MIN && m.games.length < m.total) G.match = m;
+  }
+
+  function newRival(elo, color, met) {
+    const fresh = RIVALS.filter(n => !met.includes(n)), pool = fresh.length ? fresh : RIVALS;
+    return { name: pool[Math.floor(Math.random() * pool.length)], elo, color };
+  }
+  function startMatch() {
+    const { total, first } = matchPrefs();
+    G.match = { total, games: [], next: newRival(first, Math.random() < 0.5 ? WHITE : BLACK, []), step: MATCH_STEP, dir: 0 };
+    store.set('match', G.match);
+  }
+  // Puts the next bot at the board, and you on the other side.
+  function seatRival() {
+    const { name, elo, color } = matchOn() ? G.match.next : { name: 'Your first bot', elo: matchPrefs().first, color: WHITE };
+    const sum = Array.from(name).reduce((n, ch) => n * 31 + ch.charCodeAt(0) >>> 0, 7);
+    Object.assign(RIVAL, { name, elo, initials: matchOn() ? name.slice(0, 2) : '?', color: BOT_COLORS[sum % BOT_COLORS.length], opts: eloSettings(elo) });
+    G.playerColor = color;
+  }
+  // Counts the game that just ended, then picks a harder bot after a win and an easier one after a loss.
+  // Wins or losses in a row take bigger steps; a turnaround takes smaller ones, closing in on your level.
+  function recordMatchGame() {
+    const m = G.match;
+    if (!matching() || !matchOn() || m.last === G.histId) return;
+    const score = G.over.winner === -1 ? 0.5 : G.over.winner === G.playerColor ? 1 : 0, dir = Math.sign(score - 0.5);
+    m.games.push({ name: RIVAL.name, elo: RIVAL.elo, score, reason: G.over.reason });
+    m.last = G.histId;
+    if (dir) {
+      if (m.dir) m.step = dir === m.dir ? Math.min(600, m.step * 1.25) : Math.max(50, m.step / 2);
+      m.dir = dir;
+    }
+    if (matchOn()) {
+      m.next = newRival(matchElo(RIVAL.elo + dir * m.step), G.playerColor ^ 1, m.games.map(g => g.name));
+      store.set('match', m);
+      return;
+    }
+    const res = Object.assign({ at: Date.now(), games: m.games }, estimateElo(m.games));
+    store.set('matchResult', res);
+    store.set('matchFirst', res.elo); // the next run starts at your level
+    store.set('match', null);
+  }
+  // Your likely rating: how well each rating explains the results, starting from "most players are somewhere around 1200".
+  // lo to hi holds the true rating about two times out of three.
+  function estimateElo(games) {
+    const all = [];
+    for (let r = 0; r <= 3800; r += 10) {
+      let fit = -((r - 1200) ** 2) / (2 * 600 * 600);
+      for (const g of games) {
+        const p = 1 / (1 + 10 ** ((g.elo - r) / 400));
+        fit += g.score * Math.log(p) + (1 - g.score) * Math.log(1 - p);
+      }
+      all.push([r, fit]);
+    }
+    const top = Math.max(...all.map(x => x[1]));
+    let w = 0, sum = 0, squares = 0;
+    for (const [r, fit] of all) { const k = Math.exp(fit - top); w += k; sum += k * r; squares += k * r * r; }
+    const mid = sum / w, sd = Math.sqrt(squares / w - mid * mid);
+    return { elo: matchElo(mid), lo: matchElo(mid - sd), hi: matchElo(mid + sd) };
+  }
+
+  const matchDots = (games, total, now) => Array.from({ length: total }, (_, i) => {
+    const g = games[i], [cls, letter, word] = !g ? [i === now ? 'now' : '', i + 1, i === now ? 'being played' : 'to come']
+      : g.score === 1 ? ['won', 'W', 'won'] : g.score ? ['drew', 'D', 'draw'] : ['lost', 'L', 'lost'];
+    return `<i class="${cls}" title="Game ${i + 1}: ${word}${g ? ` against ${g.name}, ${g.elo}` : ''}">${letter}</i>`;
+  }).join('');
+  // Above the moves while you play: which game this is, and how the others went.
+  function renderMatchBar() {
+    const on = matching() && G.started && !!G.match, bar = $('matchBar');
+    bar.hidden = !on;
+    if (!on) return;
+    const { games, total } = G.match, n = games.length + (G.over ? 0 : 1);
+    bar.innerHTML = `<b>Game ${n} of ${total}</b><div class="dots">${matchDots(games, total, G.over ? -1 : n - 1)}</div>`;
+  }
+  // On the end-of-game card: who comes next.
+  function renderMatchNews() {
+    const box = $('modalMatch');
+    box.hidden = !matching();
+    if (box.hidden) return;
+    const { games, total, next } = G.match, was = games[games.length - 1].elo;
+    const change = next.elo > was ? '<span class="up">▲ harder</span>' : next.elo < was ? '<span class="down">▼ easier</span>'
+      : games[games.length - 1].score === 0.5 ? 'same level' : was === ELO_MIN ? 'already the easiest' : 'already the hardest';
+    box.innerHTML = `<div class="dots">${matchDots(games, total, -1)}</div>` +
+      (matchOn() ? `<div>Next: <b>${next.name}</b> <span class="rating">${next.elo}</span> ${change}</div>` : '<div>That was the last game!</div>');
+  }
+  function renderMatchSetup() {
+    const on = matchOn(), res = store.get('matchResult', null), prefs = matchPrefs();
+    $('matchBox').hidden = !matching();
+    $('matchDrop').hidden = !matching() || !on;
+    if (!matching()) return;
+    $('matchFields').hidden = on;
+    $('matchGoing').hidden = !on;
+    if (document.activeElement !== $('matchGames')) $('matchGames').value = prefs.total;
+    if (document.activeElement !== $('matchFirst')) $('matchFirst').value = prefs.first;
+    $('matchFewer').disabled = prefs.total <= MATCH_MIN; $('matchMore').disabled = prefs.total >= MATCH_MAX;
+    if (on) {
+      const { games, total, next } = G.match;
+      $('matchGoing').innerHTML = `<div class="dots">${matchDots(games, total, games.length)}</div><div>Next: <b>${next.name}</b> <span class="rating">${next.elo}</span></div>`;
+    }
+    $('newGameBtn').textContent = !on ? 'Find a match' : `${G.match.games.length ? 'Continue: game' : 'Start game'} ${G.match.games.length + 1} of ${G.match.total}`;
+    $('matchLast').hidden = !res;
+    if (res) $('matchLast').innerHTML = `📈 Last estimate: <b>${res.elo}</b>`;
+  }
+  function showMatchResult() {
+    const res = store.get('matchResult', null);
+    if (!res) return;
+    const g = res.games, won = g.filter(x => x.score === 1).length, drew = g.filter(x => x.score === 0.5).length, lost = g.length - won - drew;
+    $('matchElo').textContent = res.elo;
+    $('matchRange').innerHTML = `<b>${eloTier(res.elo)}</b><br>Most likely ${res.hi === ELO_MAX ? `<b>${res.lo}</b> or higher` : res.lo === ELO_MIN ? `<b>${res.hi}</b> or lower` : `between <b>${res.lo}</b> and <b>${res.hi}</b>`}`;
+    $('matchScore').textContent = `${won} won · ${drew} drawn · ${lost} lost`;
+    $('matchList').innerHTML = g.map((x, i) => `<li><span class="n">${i + 1}</span><span class="who">${x.name} <span class="rating">${x.elo}</span></span>
+      <span class="${x.score === 1 ? 'won' : x.score ? '' : 'lost'}">${x.score === 1 ? 'Won' : x.score ? 'Draw' : 'Lost'} by ${x.reason}</span></li>`).join('');
+    $('matchHint').textContent = won === g.length ? 'You won every game, so you may be even stronger. Play again to find out.'
+      : lost === g.length ? 'You lost every game, so this is a loose guess. Play again for a closer one.'
+        : g.length < 10 ? 'This is a rough guess. Play more games for a closer one.' : 'It is measured against this app\'s bots, so your rating on chess.com may differ.';
+    $('modal').hidden = true;
+    $('matchModal').hidden = false;
+  }
+
+  function setMatchPref(key, box, lo, hi, value) {
+    const n = Math.round(+value);
+    if (value !== '' && Number.isFinite(n)) store.set(key, within(lo, n, hi));
+    box.value = matchPrefs()[key === 'matchGames' ? 'total' : 'first'];
+    renderMatchSetup();
+    if (!G.started) { menuColor(); render(); }
+  }
+  const setGames = v => setMatchPref('matchGames', $('matchGames'), MATCH_MIN, MATCH_MAX, v);
+  for (const [id, set] of [['matchGames', setGames], ['matchFirst', v => setMatchPref('matchFirst', $('matchFirst'), ELO_MIN, ELO_MAX, v)]]) {
+    $(id).addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, ''); });
+    $(id).addEventListener('change', e => set(e.target.value));
+    $(id).addEventListener('focus', e => e.target.select());
+    $(id).addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
+  }
+  $('matchFewer').onclick = () => setGames(matchPrefs().total - 1);
+  $('matchMore').onclick = () => setGames(matchPrefs().total + 1);
+  $('matchLast').onclick = showMatchResult;
+  $('matchDrop').onclick = e => {
+    const b = e.currentTarget;
+    if (!b.classList.contains('sure')) { // a second click drops the run
+      b.classList.add('sure'); b.textContent = 'Really drop this run?';
+      b.timer = setTimeout(() => { b.classList.remove('sure'); b.textContent = 'Start over'; }, 3000);
+      return;
+    }
+    clearTimeout(b.timer);
+    b.classList.remove('sure'); b.textContent = 'Start over';
+    G.match = null;
+    store.set('match', null);
+    goToMenu();
+    renderSetup();
+  };
+  $('matchMenu').onclick = () => { $('matchModal').hidden = true; goToMenu(); renderSetup(); };
+  $('matchAgain').onclick = () => { $('matchModal').hidden = true; newGame(); };
+
   // ---------------- Game history ----------------
   // Every game played here, newest first: { id, at, names: [white, black], you: your colour or null, plies, winner, reason, pgn }.
   // winner is WHITE, BLACK or -1 for a draw; reason is '' while the game isn't finished.
@@ -2069,21 +2342,21 @@
 
   // Everything the video needs to know about the game. `analysis` is null for a clip without ratings.
   function clipGame(res, analysis) {
-    const pos = new C.Position(res.fen), info = Object.assign(gameInfo(res), clipPlayers()), line = {
+    const pos = C.position(res.fen), info = Object.assign(gameInfo(res), clipPlayers()), line = {
       startFen: res.fen, uci: res.moves.map(m => m.uci), san: res.moves.map(m => m.san), analysis: analysis || [],
     };
     const tidy = clk => clk.replace(/^0+:(?=\d\d?:)/, '').replace(/^0(?=\d:)/, '');
     const checkAt = () => (pos.inCheck() ? pos.kingSq[pos.side] : -1);
     const base = +(res.headers.TimeControl || '').split('+')[0];
     let clocks = res.moves.some(m => m.clk) && base ? [mmss(base), mmss(base)] : null;
-    const game = { boards: [Array.from(pos.board)], plies: [], startCheck: checkAt(), names: info.names, elos: info.elos, clocks,
+    const game = { cols: pos.W, rows: pos.H, boards: [Array.from(pos.board)], plies: [], startCheck: checkAt(), names: info.names, elos: info.elos, clocks,
       title: `${info.names[WHITE]} vs ${info.names[BLACK]}` };
     let no = +res.fen.split(' ')[5] || 1, cp = 0;
     const marks = [], sides = [];
     res.moves.forEach((mv, i) => {
       const m = pos.moveFromUci(mv.uci), from = C.moveFrom(m), to = C.moveTo(m), flags = C.moveFlags(m), color = pos.side;
       const slides = [[to, from]];
-      if (flags & C.F_CASTLE) slides.push((to & 7) === 6 ? [to - 1, to + 1] : [to + 1, to - 2]);
+      if (flags & C.F_CASTLE) slides.push(castledRook(pos, from, to));
       pos.makeMove(m);
       if (mv.clk) { clocks = (clocks || ['', '']).slice(); clocks[color] = tidy(mv.clk); }
       const A = line.analysis[i + 1];
@@ -2396,7 +2669,7 @@
     // A game taken from the board is shown the way the board is turned.
     if (fill && !text) clip.side = flipped() ? BLACK : WHITE;
     clip.theme = styleBoard();
-    $('clipBots').innerHTML = BOTS.filter(b => !b.custom).map(b => `<option value="${escapeHtml(b.name)}">`).join('');
+    $('clipBots').innerHTML = BOTS.filter(b => !b.custom && !b.rival).map(b => `<option value="${escapeHtml(b.name)}">`).join('');
     $('clipModal').hidden = false;
     renderClip();
   }
@@ -2509,7 +2782,7 @@
     $('clipName' + c).addEventListener('input', e => {
       clip.who.names[c] = e.target.value;
       // Naming a bot fills in its rating.
-      const bot = BOTS.filter(b => !b.custom && b.name === e.target.value.trim()).pop();
+      const bot = BOTS.filter(b => !b.custom && !b.rival && b.name === e.target.value.trim()).pop();
       if (bot) $('clipElo' + c).value = clip.who.elos[c] = String(bot.elo);
       previewClip();
     });
@@ -2530,13 +2803,12 @@
     const saved = store.get('customFen', null);
     if (typeof saved === 'string' && !boardProblem(saved)) G.customFen = saved;
     G.startFen = boardFen();
-    G.pos = new C.Position(G.startFen);
+    G.pos = C.position(G.startFen);
   }
   renderBotList();
   renderColorSeg();
   renderSoundBtn();
   // Open on the setup screen; the game starts when New game is pressed.
-  if (G.mode !== 'play') G.playerColor = WHITE;
-  else if (G.colorChoice === 'b') G.playerColor = BLACK;
+  menuColor();
   render();
 })();

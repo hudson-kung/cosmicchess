@@ -10,16 +10,16 @@ function CosmicMusicModule() {
   const TRACKS = [
     { id: 'raya', name: 'Montagem Raya', note: 'Brazilian phonk', bpm: 110, first: 0, from: 9.27, seconds: 96.55, rms: 0.5 },
     { id: 'rugada', name: 'Montagem Rugada', note: 'Brazilian phonk', bpm: 130, first: 0.17, from: 8.01, seconds: 89.25, rms: 0.333 },
-    { id: 'lenta', name: 'Montagem Camera Lenta', note: 'Brazilian phonk', bpm: 130, first: 0.12, from: 81.8, seconds: 162.58, loop: 288, rms: 0.29 },
+    { id: 'lenta', name: 'Montagem Camera Lenta', note: 'Brazilian phonk', copyrighted: true, bpm: 130, first: 0.12, from: 81.8, seconds: 162.58, loop: 288, rms: 0.29 },
     { id: 'delirio', name: 'Montagem Delirio', note: 'Super slowed', copyrighted: true, bpm: 91, first: 0.26, from: 22, seconds: 116.97, loop: 144, rms: 0.49 },
-    { id: 'lua', name: 'Lua Na Praca', note: 'Brazilian phonk', bpm: 132, first: 0.012, from: 15, seconds: 80.467, loop: 144, rms: 0.114 },
+    { id: 'lua', name: 'Lua Na Praca', note: 'Brazilian phonk', copyrighted: true, bpm: 132, first: 0.012, from: 15, seconds: 80.467, loop: 144, rms: 0.114 },
     { id: 'smezir', name: 'Smezir 2', note: 'Super slowed', bpm: 91.954, first: 0.145, from: 21, seconds: 261.2, loop: 352, rms: 0.452 },
     { id: 'xonada', name: 'Montagem Xonada', note: 'Brazilian phonk', copyrighted: true, bpm: 130, first: 0.451, from: 16, seconds: 60.44, loop: 96, rms: 0.474 },
     { id: 'mandala', name: 'Funk Mandala', note: 'Slowed', copyrighted: true, bpm: 102.453, first: 0.005, from: 9.7, seconds: 103.66, loop: 96, rms: 0.529 },
     { id: 'perigosa', name: 'Montagem Perigosa', note: 'Brazilian phonk', bpm: 120, first: 0.025, from: 16, seconds: 80.025, loop: 128, rms: 0.484 },
     { id: 'mira', name: 'Voce Na Mira', note: 'Brazilian phonk', bpm: 104, first: 0, from: 18.46, seconds: 166.154, loop: 256, rms: 0.579 },
-    { id: 'heavenly', name: 'Heavenly Jumpstyle', note: 'Jumpstyle', bpm: 130, first: 0.025, from: 14.79, seconds: 96.025, loop: 176, rms: 0.456 },
-    { id: 'hymn', name: 'Hymn For The Weekend', note: 'Pop', bpm: 90, first: 0.187, from: 88.18, seconds: 234.854, loop: 220, rms: 0.347 },
+    { id: 'heavenly', name: 'Heavenly Jumpstyle', note: 'Jumpstyle', copyrighted: true, bpm: 130, first: 0.025, from: 14.79, seconds: 96.025, loop: 176, rms: 0.456 },
+    { id: 'hymn', name: 'Hymn For The Weekend', note: 'Pop', copyrighted: true, bpm: 90, first: 0.187, from: 88.18, seconds: 234.854, loop: 220, rms: 0.347 },
   ];
 
   const noise = seed => () => { seed = (seed * 16807) % 2147483647; return seed / 1073741823.5 - 1; };

@@ -2,54 +2,75 @@
  * Cosmic Chess engine: full rules, move generation, SAN, and an alpha-beta bot.
  * Everything lives inside CosmicChessModule() so the same source can run on the
  * page and inside a Web Worker (built from a Blob, so it also works from file://).
+ *
+ * One module plays on one size of board, W squares wide and H high (8 by 8 unless told otherwise).
+ * `sized(w, h)` and `forFen(fen)` give the module for another size. They all share one memory of searched positions.
  */
-function CosmicChessModule() {
+function CosmicChessModule(wide, high, shared) {
   'use strict';
 
+  const W = wide || 8, H = high || 8, N = W * H, MAX_SIDE = 26; // one file for each letter
+
   const WHITE = 0, BLACK = 1;
-  const PAWN = 1, KNIGHT = 2, BISHOP = 3, ROOK = 4, QUEEN = 5, KING = 6;
+  const PAWN = 1, KNIGHT = 2, BISHOP = 3, ROOK = 4, QUEEN = 5, KING = 6, AMAZON = 7; // an amazon moves like a queen and like a knight
   const F_CAP = 1, F_EP = 2, F_CASTLE = 4, F_DOUBLE = 8;
   const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
-  const PIECE_CHARS = ' pnbrqk';
-  const FILES = 'abcdefgh';
+  const PIECE_CHARS = ' pnbrqka';
+  const FILES = 'abcdefghijklmnopqrstuvwxyz';
 
   const mkPiece = (color, type) => (color << 3) | type;
   const colorOf = p => p >> 3;
   const typeOf = p => p & 7;
 
-  const moveFrom = m => m & 63;
-  const moveTo = m => (m >> 6) & 63;
-  const movePromo = m => (m >> 12) & 7;
-  const moveFlags = m => m >> 16;
-  const encode = (from, to, promo, flags) => from | (to << 6) | (promo << 12) | (flags << 16);
+  const moveFrom = m => m & 1023;
+  const moveTo = m => (m >> 10) & 1023;
+  const movePromo = m => (m >> 20) & 7;
+  const moveFlags = m => m >> 23;
+  const encode = (from, to, promo, flags) => from | (to << 10) | (promo << 20) | (flags << 23);
 
-  const sqName = sq => FILES[sq & 7] + (8 - (sq >> 3));
-  const sqFromName = n => (8 - parseInt(n[1], 10)) * 8 + (n.charCodeAt(0) - 97);
+  // The row (0 at the top, Black's side) and column of each square.
+  const ROW = new Uint8Array(N), COL = new Uint8Array(N);
+  for (let sq = 0; sq < N; sq++) { ROW[sq] = (sq / W) | 0; COL[sq] = sq % W; }
 
-  // ---- Precomputed attack tables (square 0 = a8, 63 = h1) ----
+  const sqName = sq => FILES[COL[sq]] + (H - ROW[sq]);
+  const sqFromName = n => {
+    const c = n.charCodeAt(0) - 97, r = H - parseInt(n.slice(1), 10);
+    return r >= 0 && r < H && c >= 0 && c < W ? r * W + c : -1;
+  };
+  // 'a10b11q' -> ['a10', 'b11', 'q']
+  const uciParts = uci => /^([a-z]\d+)([a-z]\d+)([a-z]?)$/.exec(uci).slice(1);
+
+  // ---- Precomputed attack tables (square 0 = the top left corner, a8 on a normal board) ----
   const KNIGHT_T = [], KING_T = [], RAYS = [];
   const DIRS = [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [-1, 1], [1, -1], [1, 1]]; // 0-3 rook, 4-7 bishop
   const KN_OFF = [[-2, -1], [-2, 1], [-1, -2], [-1, 2], [1, -2], [1, 2], [2, -1], [2, 1]];
-  const onBoard = (r, c) => r >= 0 && r < 8 && c >= 0 && c < 8;
-  for (let sq = 0; sq < 64; sq++) {
-    const r = sq >> 3, c = sq & 7;
+  const onBoard = (r, c) => r >= 0 && r < H && c >= 0 && c < W;
+  for (let sq = 0; sq < N; sq++) {
+    const r = ROW[sq], c = COL[sq];
     KNIGHT_T[sq] = [];
-    for (const [dr, dc] of KN_OFF) if (onBoard(r + dr, c + dc)) KNIGHT_T[sq].push((r + dr) * 8 + c + dc);
+    for (const [dr, dc] of KN_OFF) if (onBoard(r + dr, c + dc)) KNIGHT_T[sq].push((r + dr) * W + c + dc);
     KING_T[sq] = [];
     RAYS[sq] = [];
     for (const [dr, dc] of DIRS) {
-      if (onBoard(r + dr, c + dc)) KING_T[sq].push((r + dr) * 8 + c + dc);
+      if (onBoard(r + dr, c + dc)) KING_T[sq].push((r + dr) * W + c + dc);
       const ray = [];
       let rr = r + dr, cc = c + dc;
-      while (onBoard(rr, cc)) { ray.push(rr * 8 + cc); rr += dr; cc += dc; }
+      while (onBoard(rr, cc)) { ray.push(rr * W + cc); rr += dr; cc += dc; }
       RAYS[sq].push(ray);
     }
   }
 
   // Castling rights: 1 = white O-O, 2 = white O-O-O, 4 = black O-O, 8 = black O-O-O
-  const CASTLE_MASK = new Array(64).fill(15);
-  CASTLE_MASK[0] = 15 & ~8; CASTLE_MASK[4] = 15 & ~12; CASTLE_MASK[7] = 15 & ~4;
-  CASTLE_MASK[56] = 15 & ~2; CASTLE_MASK[60] = 15 & ~3; CASTLE_MASK[63] = 15 & ~1;
+  // The king starts right of the middle and the rooks in the corners. It moves two squares towards a rook
+  // that is at least three away, and the rook lands on its other side, on any width of board.
+  const HOME = [(H - 1) * W + (W >> 1), W >> 1]; // where each colour's king starts
+  const CASTLE_ROOKS = [0, 1].map(c => { const row = c === WHITE ? (H - 1) * W : 0; return [row + W - 1, row]; }); // [king's side, queen's side]
+  const CASTLES = [W - 1 - (W >> 1) >= 3, (W >> 1) >= 3];
+  const CASTLE_MASK = new Array(N).fill(15);
+  for (const c of [WHITE, BLACK]) {
+    CASTLE_MASK[HOME[c]] &= ~(c === WHITE ? 3 : 12);
+    CASTLE_ROOKS[c].forEach((sq, side) => { CASTLE_MASK[sq] &= ~((c === WHITE ? 1 : 4) << side); });
+  }
 
   // ---- Zobrist hashing (two 32-bit halves) ----
   let seed = 0x2545F491;
@@ -59,31 +80,39 @@ function CosmicChessModule() {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return (t ^ (t >>> 14)) | 0;
   }
-  const ZP_LO = new Int32Array(16 * 64), ZP_HI = new Int32Array(16 * 64);
-  for (let i = 0; i < 16 * 64; i++) { ZP_LO[i] = rnd32(); ZP_HI[i] = rnd32(); }
+  const ZP_LO = new Int32Array(16 * N), ZP_HI = new Int32Array(16 * N);
+  for (let i = 0; i < 16 * N; i++) { ZP_LO[i] = rnd32(); ZP_HI[i] = rnd32(); }
   const ZC_LO = new Int32Array(16), ZC_HI = new Int32Array(16);
   for (let i = 0; i < 16; i++) { ZC_LO[i] = rnd32(); ZC_HI[i] = rnd32(); }
-  const ZE_LO = new Int32Array(8), ZE_HI = new Int32Array(8);
-  for (let i = 0; i < 8; i++) { ZE_LO[i] = rnd32(); ZE_HI[i] = rnd32(); }
+  const ZE_LO = new Int32Array(W), ZE_HI = new Int32Array(W);
+  for (let i = 0; i < W; i++) { ZE_LO[i] = rnd32(); ZE_HI[i] = rnd32(); }
   const ZS_LO = rnd32(), ZS_HI = rnd32();
+
+  // The size of the board in a FEN as [width, height], or null if it isn't a board this app can use.
+  function sizeOf(fen) {
+    const rows = String(fen).trim().split(/\s+/)[0].split('/');
+    const wide = rows.map(row => (row.match(/\d+|\D/g) || []).reduce((n, x) => n + (/\d/.test(x) ? +x : 1), 0));
+    return rows.length <= MAX_SIDE && wide[0] >= 1 && wide[0] <= MAX_SIDE && wide.every(w => w === wide[0]) ? [wide[0], rows.length] : null;
+  }
 
   class Position {
     constructor(fen) { this.load(fen || START_FEN); }
 
     load(fen) {
       const parts = fen.trim().split(/\s+/);
-      const b = new Int8Array(64);
+      const b = new Int8Array(N), size = sizeOf(fen);
+      if (!size || size[0] !== W || size[1] !== H) throw new Error('Bad FEN: ' + fen);
       let sq = 0;
-      for (const ch of parts[0]) {
-        if (ch === '/') continue;
-        if (ch >= '1' && ch <= '8') { sq += +ch; continue; }
-        const lower = ch.toLowerCase();
+      for (const x of parts[0].match(/\d+|[^\d/]/g)) { // a number is that many empty squares, 10 or more on a wide board
+        if (/\d/.test(x)) { sq += +x; continue; }
+        const lower = x.toLowerCase();
         const t = PIECE_CHARS.indexOf(lower);
-        if (t <= 0 || sq > 63) throw new Error('Bad FEN: ' + fen);
-        b[sq++] = mkPiece(ch === lower ? BLACK : WHITE, t);
+        if (t <= 0) throw new Error('Bad FEN: ' + fen);
+        b[sq++] = mkPiece(x === lower ? BLACK : WHITE, t);
       }
-      if (sq !== 64) throw new Error('Bad FEN: ' + fen);
       this.board = b;
+      this.W = W; this.H = H;
+      this.E = api; // the module this position belongs to
       this.side = parts[1] === 'b' ? BLACK : WHITE;
       const cs = parts[2] || '-';
       this.castling = (cs.includes('K') ? 1 : 0) | (cs.includes('Q') ? 2 : 0) |
@@ -103,40 +132,49 @@ function CosmicChessModule() {
     findKing(side) {
       const k = mkPiece(side, KING);
       let at = -1;
-      for (let i = 0; i < 64; i++) if (this.board[i] === k) { if (at >= 0) return -1; at = i; }
+      for (let i = 0; i < N; i++) if (this.board[i] === k) { if (at >= 0) return -1; at = i; }
       return at;
     }
 
     hasPieces(side) {
-      for (let i = 0; i < 64; i++) if (this.board[i] && colorOf(this.board[i]) === side) return true;
+      for (let i = 0; i < N; i++) if (this.board[i] && colorOf(this.board[i]) === side) return true;
       return false;
+    }
+
+    // Allows castling wherever a side's only king and a rook stand on their starting squares.
+    grantCastling() {
+      this.castling = 0;
+      for (const c of [WHITE, BLACK]) {
+        if (this.findKing(c) !== HOME[c]) continue;
+        CASTLE_ROOKS[c].forEach((sq, side) => { if (CASTLES[side] && this.board[sq] === mkPiece(c, ROOK)) this.castling |= (c === WHITE ? 1 : 4) << side; });
+      }
     }
 
     computeHash() {
       let lo = 0, hi = 0;
-      for (let sq = 0; sq < 64; sq++) {
+      for (let sq = 0; sq < N; sq++) {
         const p = this.board[sq];
-        if (p) { lo ^= ZP_LO[p * 64 + sq]; hi ^= ZP_HI[p * 64 + sq]; }
+        if (p) { lo ^= ZP_LO[p * N + sq]; hi ^= ZP_HI[p * N + sq]; }
       }
       lo ^= ZC_LO[this.castling]; hi ^= ZC_HI[this.castling];
-      if (this.ep >= 0) { lo ^= ZE_LO[this.ep & 7]; hi ^= ZE_HI[this.ep & 7]; }
+      if (this.ep >= 0) { lo ^= ZE_LO[COL[this.ep]]; hi ^= ZE_HI[COL[this.ep]]; }
       if (this.side === BLACK) { lo ^= ZS_LO; hi ^= ZS_HI; }
       this.hlo = lo; this.hhi = hi;
     }
 
     fen() {
       let s = '';
-      for (let r = 0; r < 8; r++) {
+      for (let r = 0; r < H; r++) {
         let empty = 0;
-        for (let c = 0; c < 8; c++) {
-          const p = this.board[r * 8 + c];
+        for (let c = 0; c < W; c++) {
+          const p = this.board[r * W + c];
           if (!p) { empty++; continue; }
           if (empty) { s += empty; empty = 0; }
           const ch = PIECE_CHARS[typeOf(p)];
           s += colorOf(p) === WHITE ? ch.toUpperCase() : ch;
         }
         if (empty) s += empty;
-        if (r < 7) s += '/';
+        if (r < H - 1) s += '/';
       }
       let cs = '';
       if (this.castling & 1) cs += 'K';
@@ -148,16 +186,16 @@ function CosmicChessModule() {
 
     isAttacked(sq, by) {
       if (sq < 0) return false; // a side without a single king is never in check
-      const b = this.board, r = sq >> 3, c = sq & 7;
+      const b = this.board, r = ROW[sq], c = COL[sq];
       const pr = by === WHITE ? r + 1 : r - 1;
-      if (pr >= 0 && pr < 8) {
+      if (pr >= 0 && pr < H) {
         const pp = mkPiece(by, PAWN);
-        if (c > 0 && b[pr * 8 + c - 1] === pp) return true;
-        if (c < 7 && b[pr * 8 + c + 1] === pp) return true;
+        if (c > 0 && b[pr * W + c - 1] === pp) return true;
+        if (c < W - 1 && b[pr * W + c + 1] === pp) return true;
       }
-      const kn = mkPiece(by, KNIGHT);
+      const kn = mkPiece(by, KNIGHT), am = mkPiece(by, AMAZON);
       const kt = KNIGHT_T[sq];
-      for (let i = 0; i < kt.length; i++) if (b[kt[i]] === kn) return true;
+      for (let i = 0; i < kt.length; i++) { const p = b[kt[i]]; if (p === kn || p === am) return true; }
       const kg = mkPiece(by, KING);
       const gt = KING_T[sq];
       for (let i = 0; i < gt.length; i++) if (b[gt[i]] === kg) return true;
@@ -168,7 +206,7 @@ function CosmicChessModule() {
         for (let i = 0; i < ray.length; i++) {
           const p = b[ray[i]];
           if (p) {
-            if (p === Q || p === (d < 4 ? R : B)) return true;
+            if (p === Q || p === am || p === (d < 4 ? R : B)) return true;
             break;
           }
         }
@@ -176,70 +214,39 @@ function CosmicChessModule() {
       return false;
     }
 
-    // Type of the cheapest piece of colour `by` attacking sq (0 if none). Used to spot sacrifices.
-    minAttacker(sq, by) {
-      const b = this.board, r = sq >> 3, c = sq & 7;
-      const pr = by === WHITE ? r + 1 : r - 1;
-      if (pr >= 0 && pr < 8) {
-        const pp = mkPiece(by, PAWN);
-        if ((c > 0 && b[pr * 8 + c - 1] === pp) || (c < 7 && b[pr * 8 + c + 1] === pp)) return PAWN;
-      }
-      const kn = mkPiece(by, KNIGHT);
-      if (KNIGHT_T[sq].some(t => b[t] === kn)) return KNIGHT;
-      let best = 0;
-      for (let d = 0; d < 8; d++) {
-        const ray = RAYS[sq][d];
-        for (let i = 0; i < ray.length; i++) {
-          const p = b[ray[i]];
-          if (!p) continue;
-          if (colorOf(p) === by) {
-            const t = typeOf(p);
-            const ok = t === QUEEN || (d < 4 ? t === ROOK : t === BISHOP);
-            if (ok && (!best || VAL[t] < VAL[best])) best = t;
-          }
-          break;
-        }
-      }
-      if (best) return best;
-      const kg = mkPiece(by, KING);
-      if (KING_T[sq].some(t => b[t] === kg)) return KING;
-      return 0;
-    }
-
     inCheck(side = this.side) { return this.isAttacked(this.kingSq[side], side ^ 1); }
 
     makeMove(m) {
-      const from = m & 63, to = (m >> 6) & 63, promo = (m >> 12) & 7, flags = m >> 16;
+      const from = m & 1023, to = (m >> 10) & 1023, promo = (m >> 20) & 7, flags = m >> 23;
       const b = this.board, us = this.side, them = us ^ 1;
       const piece = b[from];
       let capSq = to, captured = b[to];
-      if (flags & F_EP) { capSq = to + (us === WHITE ? 8 : -8); captured = b[capSq]; }
+      if (flags & F_EP) { capSq = to + (us === WHITE ? W : -W); captured = b[capSq]; }
       this.stack.push({ m, captured, castling: this.castling, ep: this.ep, halfmove: this.halfmove, hlo: this.hlo, hhi: this.hhi, k0: this.kingSq[0], k1: this.kingSq[1] });
       let lo = this.hlo, hi = this.hhi;
       lo ^= ZC_LO[this.castling]; hi ^= ZC_HI[this.castling];
-      if (this.ep >= 0) { lo ^= ZE_LO[this.ep & 7]; hi ^= ZE_HI[this.ep & 7]; }
-      if (captured) { b[capSq] = 0; lo ^= ZP_LO[captured * 64 + capSq]; hi ^= ZP_HI[captured * 64 + capSq]; }
-      b[from] = 0; lo ^= ZP_LO[piece * 64 + from]; hi ^= ZP_HI[piece * 64 + from];
+      if (this.ep >= 0) { lo ^= ZE_LO[COL[this.ep]]; hi ^= ZE_HI[COL[this.ep]]; }
+      if (captured) { b[capSq] = 0; lo ^= ZP_LO[captured * N + capSq]; hi ^= ZP_HI[captured * N + capSq]; }
+      b[from] = 0; lo ^= ZP_LO[piece * N + from]; hi ^= ZP_HI[piece * N + from];
       const placed = promo ? mkPiece(us, promo) : piece;
-      b[to] = placed; lo ^= ZP_LO[placed * 64 + to]; hi ^= ZP_HI[placed * 64 + to];
+      b[to] = placed; lo ^= ZP_LO[placed * N + to]; hi ^= ZP_HI[placed * N + to];
       if (this.kingSq[us] === from) this.kingSq[us] = to;
       if (typeOf(captured) === KING) this.kingSq[them] = this.findKing(them); // a spare king was taken
       if (flags & F_CASTLE) {
-        let rf, rt;
-        if ((to & 7) === 6) { rf = to + 1; rt = to - 1; } else { rf = to - 2; rt = to + 1; }
+        const side = to > from ? 0 : 1, rf = CASTLE_ROOKS[us][side], rt = side ? to + 1 : to - 1;
         const rook = b[rf];
         b[rf] = 0; b[rt] = rook;
-        lo ^= ZP_LO[rook * 64 + rf] ^ ZP_LO[rook * 64 + rt];
-        hi ^= ZP_HI[rook * 64 + rf] ^ ZP_HI[rook * 64 + rt];
+        lo ^= ZP_LO[rook * N + rf] ^ ZP_LO[rook * N + rt];
+        hi ^= ZP_HI[rook * N + rf] ^ ZP_HI[rook * N + rt];
       }
       this.castling &= CASTLE_MASK[from] & CASTLE_MASK[to];
       this.ep = -1;
       if (flags & F_DOUBLE) {
-        const c = to & 7, ep = mkPiece(them, PAWN);
-        if ((c > 0 && b[to - 1] === ep) || (c < 7 && b[to + 1] === ep)) this.ep = (from + to) >> 1;
+        const c = COL[to], ep = mkPiece(them, PAWN);
+        if ((c > 0 && b[to - 1] === ep) || (c < W - 1 && b[to + 1] === ep)) this.ep = (from + to) >> 1;
       }
       lo ^= ZC_LO[this.castling]; hi ^= ZC_HI[this.castling];
-      if (this.ep >= 0) { lo ^= ZE_LO[this.ep & 7]; hi ^= ZE_HI[this.ep & 7]; }
+      if (this.ep >= 0) { lo ^= ZE_LO[COL[this.ep]]; hi ^= ZE_HI[COL[this.ep]]; }
       this.halfmove = typeOf(piece) === PAWN || captured ? 0 : this.halfmove + 1;
       if (us === BLACK) this.fullmove++;
       this.side = them;
@@ -250,17 +257,16 @@ function CosmicChessModule() {
     undoMove() {
       const u = this.stack.pop();
       if (u.isNull) { this.side ^= 1; this.ep = u.ep; this.halfmove = u.halfmove; this.hlo = u.hlo; this.hhi = u.hhi; return; }
-      const m = u.m, from = m & 63, to = (m >> 6) & 63, promo = (m >> 12) & 7, flags = m >> 16;
+      const m = u.m, from = m & 1023, to = (m >> 10) & 1023, promo = (m >> 20) & 7, flags = m >> 23;
       this.side ^= 1;
       const us = this.side, b = this.board;
       const orig = promo ? mkPiece(us, PAWN) : b[to];
       b[from] = orig;
-      if (flags & F_EP) { b[to] = 0; b[to + (us === WHITE ? 8 : -8)] = u.captured; }
+      if (flags & F_EP) { b[to] = 0; b[to + (us === WHITE ? W : -W)] = u.captured; }
       else b[to] = u.captured;
       this.kingSq[0] = u.k0; this.kingSq[1] = u.k1;
       if (flags & F_CASTLE) {
-        let rf, rt;
-        if ((to & 7) === 6) { rf = to + 1; rt = to - 1; } else { rf = to - 2; rt = to + 1; }
+        const side = to > from ? 0 : 1, rf = CASTLE_ROOKS[us][side], rt = side ? to + 1 : to - 1;
         b[rf] = b[rt]; b[rt] = 0;
       }
       this.castling = u.castling; this.ep = u.ep; this.halfmove = u.halfmove;
@@ -271,7 +277,7 @@ function CosmicChessModule() {
     makeNull() {
       this.stack.push({ isNull: true, ep: this.ep, halfmove: this.halfmove, hlo: this.hlo, hhi: this.hhi });
       let lo = this.hlo, hi = this.hhi;
-      if (this.ep >= 0) { lo ^= ZE_LO[this.ep & 7]; hi ^= ZE_HI[this.ep & 7]; }
+      if (this.ep >= 0) { lo ^= ZE_LO[COL[this.ep]]; hi ^= ZE_HI[COL[this.ep]]; }
       this.ep = -1;
       this.halfmove++;
       this.side ^= 1;
@@ -290,26 +296,26 @@ function CosmicChessModule() {
           moves.push(encode(from, to, BISHOP, flags));
         }
       };
-      for (let sq = 0; sq < 64; sq++) {
+      for (let sq = 0; sq < N; sq++) {
         const p = b[sq];
         if (!p || colorOf(p) !== us) continue;
         const t = typeOf(p);
         if (t === PAWN) {
-          const dir = us === WHITE ? -8 : 8;
-          const r = sq >> 3, c = sq & 7;
-          const promoRow = us === WHITE ? 1 : 6, startRow = us === WHITE ? 6 : 1;
+          const dir = us === WHITE ? -W : W;
+          const r = ROW[sq], c = COL[sq];
+          const promoRow = us === WHITE ? 1 : H - 2, startRow = us === WHITE ? H - 2 : 1;
           const to = sq + dir;
-          if (to < 0 || to > 63) continue; // placed on its last row in the editor: it can't move
+          if (to < 0 || to >= N) continue; // placed on its last row in the editor: it can't move
           if (!b[to]) {
             if (r === promoRow) addPromos(sq, to, 0, capturesOnly);
             else if (!capturesOnly) {
               moves.push(encode(sq, to, 0, 0));
-              if (r === startRow && !b[to + dir]) moves.push(encode(sq, to + dir, 0, F_DOUBLE));
+              if (r === startRow && H > 4 && !b[to + dir]) moves.push(encode(sq, to + dir, 0, F_DOUBLE));
             }
           }
           for (let dc = -1; dc <= 1; dc += 2) {
             const cc = c + dc;
-            if (cc < 0 || cc > 7) continue;
+            if (cc < 0 || cc >= W) continue;
             const t2 = to + dc, tp = b[t2];
             if (tp && colorOf(tp) === them) {
               if (r === promoRow) addPromos(sq, t2, F_CAP, false);
@@ -325,6 +331,14 @@ function CosmicChessModule() {
           }
           if (t === KING && !capturesOnly) this.genCastles(sq, moves);
         } else {
+          if (t === AMAZON) {
+            const tg = KNIGHT_T[sq];
+            for (let i = 0; i < tg.length; i++) {
+              const to = tg[i], tp = b[to];
+              if (!tp) { if (!capturesOnly) moves.push(encode(sq, to, 0, 0)); }
+              else if (colorOf(tp) === them) moves.push(encode(sq, to, 0, F_CAP));
+            }
+          }
           const d0 = t === BISHOP ? 4 : 0, d1 = t === ROOK ? 4 : 8;
           for (let d = d0; d < d1; d++) {
             const ray = RAYS[sq][d];
@@ -342,17 +356,16 @@ function CosmicChessModule() {
 
     genCastles(sq, moves) {
       const b = this.board, us = this.side, them = us ^ 1, cr = this.castling;
-      const home = us === WHITE ? 60 : 4;
-      if (sq !== home) return;
+      if (sq !== HOME[us] || !(cr & (us === WHITE ? 3 : 12))) return;
       const rook = mkPiece(us, ROOK);
-      const kRight = us === WHITE ? 1 : 4, qRight = us === WHITE ? 2 : 8;
-      if ((cr & kRight) && !b[home + 1] && !b[home + 2] && b[home + 3] === rook &&
-        !this.isAttacked(home, them) && !this.isAttacked(home + 1, them) && !this.isAttacked(home + 2, them)) {
-        moves.push(encode(home, home + 2, 0, F_CASTLE));
-      }
-      if ((cr & qRight) && !b[home - 1] && !b[home - 2] && !b[home - 3] && b[home - 4] === rook &&
-        !this.isAttacked(home, them) && !this.isAttacked(home - 1, them) && !this.isAttacked(home - 2, them)) {
-        moves.push(encode(home, home - 2, 0, F_CASTLE));
+      for (let side = 0; side < 2; side++) {
+        const at = CASTLE_ROOKS[us][side], step = side ? -1 : 1;
+        if (!CASTLES[side] || !(cr & ((us === WHITE ? 1 : 4) << side)) || b[at] !== rook) continue;
+        let clear = true;
+        for (let s = sq + step; s !== at; s += step) if (b[s]) { clear = false; break; }
+        if (clear && !this.isAttacked(sq, them) && !this.isAttacked(sq + step, them) && !this.isAttacked(sq + 2 * step, them)) {
+          moves.push(encode(sq, sq + 2 * step, 0, F_CASTLE));
+        }
       }
     }
 
@@ -378,7 +391,7 @@ function CosmicChessModule() {
 
     hasNonPawn(side) {
       const b = this.board;
-      for (let sq = 0; sq < 64; sq++) {
+      for (let sq = 0; sq < N; sq++) {
         const p = b[sq];
         if (p && colorOf(p) === side) { const t = typeOf(p); if (t !== PAWN && t !== KING) return true; }
       }
@@ -389,11 +402,11 @@ function CosmicChessModule() {
       if (this.kingSq[0] < 0 || this.kingSq[1] < 0) return false; // won by captures, not only by mate
       const b = this.board;
       let minors = 0, bishops = [];
-      for (let sq = 0; sq < 64; sq++) {
+      for (let sq = 0; sq < N; sq++) {
         const t = typeOf(b[sq]);
-        if (t === PAWN || t === ROOK || t === QUEEN) return false;
+        if (t === PAWN || t === ROOK || t === QUEEN || t === AMAZON) return false;
         if (t === KNIGHT || t === BISHOP) minors++;
-        if (t === BISHOP) bishops.push({ color: colorOf(b[sq]), shade: ((sq >> 3) + (sq & 7)) & 1 });
+        if (t === BISHOP) bishops.push({ color: colorOf(b[sq]), shade: (ROW[sq] + COL[sq]) & 1 });
       }
       if (minors <= 1) return true;
       if (minors === 2 && bishops.length === 2 && bishops[0].color !== bishops[1].color && bishops[0].shade === bishops[1].shade) return true;
@@ -422,18 +435,18 @@ function CosmicChessModule() {
       const from = moveFrom(m), to = moveTo(m), promo = movePromo(m), flags = moveFlags(m);
       const t = typeOf(this.board[from]);
       let s;
-      if (flags & F_CASTLE) s = (to & 7) === 6 ? 'O-O' : 'O-O-O';
+      if (flags & F_CASTLE) s = to > from ? 'O-O' : 'O-O-O';
       else if (t === PAWN) {
-        s = (flags & F_CAP ? FILES[from & 7] + 'x' : '') + sqName(to);
+        s = (flags & F_CAP ? FILES[COL[from]] + 'x' : '') + sqName(to);
         if (promo) s += '=' + 'NBRQ'[promo - 2];
       } else {
-        s = ' PNBRQK'[t];
+        s = ' PNBRQKA'[t];
         const others = legal.filter(o => o !== m && moveTo(o) === to && moveFrom(o) !== from && typeOf(this.board[moveFrom(o)]) === t);
         if (others.length) {
-          const sameFile = others.some(o => (moveFrom(o) & 7) === (from & 7));
-          const sameRank = others.some(o => (moveFrom(o) >> 3) === (from >> 3));
-          if (!sameFile) s += FILES[from & 7];
-          else if (!sameRank) s += 8 - (from >> 3);
+          const sameFile = others.some(o => COL[moveFrom(o)] === COL[from]);
+          const sameRank = others.some(o => ROW[moveFrom(o)] === ROW[from]);
+          if (!sameFile && FILES[COL[from]] !== 'x') s += FILES[COL[from]]; // 'Nxg7' would read as a capture
+          else if (!sameRank) s += H - ROW[from];
           else s += sqName(from);
         }
         if (flags & F_CAP) s += 'x';
@@ -446,13 +459,12 @@ function CosmicChessModule() {
     }
 
     moveFromUci(uci) {
-      const from = sqFromName(uci.slice(0, 2)), to = sqFromName(uci.slice(2, 4));
-      const promo = uci.length > 4 ? ' pnbrqk'.indexOf(uci[4]) : 0;
+      const [a, z, p] = uciParts(uci), from = sqFromName(a), to = sqFromName(z), promo = p ? PIECE_CHARS.indexOf(p) : 0;
       return this.legalMoves().find(m => moveFrom(m) === from && moveTo(m) === to && movePromo(m) === promo) || 0;
     }
   }
 
-  const toUci = m => sqName(moveFrom(m)) + sqName(moveTo(m)) + (movePromo(m) ? ' pnbrqk'[movePromo(m)] : '');
+  const toUci = m => sqName(moveFrom(m)) + sqName(moveTo(m)) + (movePromo(m) ? PIECE_CHARS[movePromo(m)] : '');
 
   function perft(pos, depth) {
     if (depth === 0) return 1;
@@ -467,14 +479,14 @@ function CosmicChessModule() {
 
   // ---- Evaluation ----
   // VAL: plain piece values, used for move ordering and by the app (sacrifice detection).
-  const VAL = [0, 100, 320, 330, 500, 900, 0];
+  const VAL = [0, 100, 320, 330, 500, 900, 0, 1300];
   const SPARE_KING = 400; // worth of a king that can be captured
-  const VICTIM = [0, 100, 320, 330, 500, 900, SPARE_KING];
-  const SEE_VAL = [0, 100, 320, 330, 500, 900, 20000];
+  const VICTIM = [0, 100, 320, 330, 500, 900, SPARE_KING, 1300];
+  const SEE_VAL = [0, 100, 320, 330, 500, 900, 20000, 1300];
   // Separate middlegame / endgame values; the score blends them by how much material is left.
-  const MG_VAL = [0, 82, 337, 365, 477, 1025, 0];
-  const EG_VAL = [0, 94, 281, 297, 512, 936, 0];
-  const PHASE = [0, 0, 1, 1, 2, 4, 0];
+  const MG_VAL = [0, 82, 337, 365, 477, 1025, 0, 1420];
+  const EG_VAL = [0, 94, 281, 297, 512, 936, 0, 1290];
+  const PHASE = [0, 0, 1, 1, 2, 4, 0, 5];
   const PST = [null,
     [0, 0, 0, 0, 0, 0, 0, 0, 50, 50, 50, 50, 50, 50, 50, 50, 10, 10, 20, 30, 30, 20, 10, 10, 5, 5, 10, 25, 25, 10, 5, 5,
       0, 0, 0, 20, 20, 0, 0, 0, 5, -5, -10, 0, 0, -10, -5, 5, 5, 10, 10, -20, -20, 10, 10, 5, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -488,6 +500,7 @@ function CosmicChessModule() {
       0, 0, 5, 5, 5, 5, 0, -5, -10, 5, 5, 5, 5, 5, 0, -10, -10, 0, 5, 0, 0, 0, 0, -10, -20, -10, -10, -5, -5, -10, -10, -20],
   ];
   for (let t = 1; t < PST.length; t++) PST[t] = Int16Array.from(PST[t]);
+  PST[AMAZON] = PST[QUEEN];
   const KING_MG = [-30, -40, -40, -50, -50, -40, -40, -30, -30, -40, -40, -50, -50, -40, -40, -30, -30, -40, -40, -50, -50, -40, -40, -30,
     -30, -40, -40, -50, -50, -40, -40, -30, -20, -30, -30, -40, -40, -30, -30, -20, -10, -20, -20, -20, -20, -20, -20, -10,
     20, 20, 0, 0, 0, 0, 20, 20, 20, 30, 10, 0, 0, 10, 30, 20];
@@ -497,32 +510,45 @@ function CosmicChessModule() {
   const PAWN_EG_ROW = [0, 30, 20, 12, 6, 2, 0, 0];          // endgame: advanced pawns are worth more
   const PASSED_MG = [0, 5, 10, 15, 25, 45, 70];             // passed pawn bonus by ranks advanced
   const PASSED_EG = [0, 10, 18, 30, 55, 90, 140];
-  const MOB_BASE = [0, 0, 4, 7, 7, 14, 0];                  // mobility: squares a piece can reach
-  const MOB_MG = [0, 0, 4, 5, 2, 1, 0];
-  const MOB_EG = [0, 0, 4, 5, 4, 2, 0];
-  const ATT_W = [0, 0, 2, 2, 3, 5, 0];                      // weight of attacks near the enemy king
+  const MOB_BASE = [0, 0, 4, 7, 7, 14, 0, 19];              // mobility: squares a piece can reach
+  const MOB_MG = [0, 0, 4, 5, 2, 1, 0, 1];
+  const MOB_EG = [0, 0, 4, 5, 4, 2, 0, 2];
+  const ATT_W = [0, 0, 2, 2, 3, 5, 0, 6];                   // weight of attacks near the enemy king
 
-  const centerDist = sq => { const r = sq >> 3, c = sq & 7; return Math.max(3 - r, r - 4) + Math.max(3 - c, c - 4); };
-  const kingDist = (a, b) => Math.abs((a >> 3) - (b >> 3)) + Math.abs((a & 7) - (b & 7));
-  const cheb = (a, b) => Math.max(Math.abs((a >> 3) - (b >> 3)), Math.abs((a & 7) - (b & 7)));
+  // The tables above are for 8 by 8. On another size, each square uses the values of the one in the same
+  // place there. `along` turns a distance from one end into 0 to 7, the same way from both ends.
+  const along = (i, n) => (n < 2 ? 3 : i <= (n - 1) / 2 ? Math.round(i * 7 / (n - 1)) : 7 - Math.round((n - 1 - i) * 7 / (n - 1)));
+  // For pawns the start and last rows matter most, so those stay exact and the rows between are spread out.
+  const pawnRow = r => (r <= 0 ? 0 : r >= H - 1 ? 7 : H <= 3 ? 1 : 1 + Math.round((r - 1) * 5 / (H - 3)));
+  const TABLE_SQ = [new Uint8Array(N), new Uint8Array(N)], PAWN_SQ = [new Uint8Array(N), new Uint8Array(N)]; // by colour
+  const centerDist = new Uint8Array(N), centerDist8 = new Uint8Array(N); // steps from the middle; the same, on the scale of an 8 by 8 board
+  for (let sq = 0; sq < N; sq++) {
+    const r = ROW[sq], c = COL[sq], c8 = along(c, W), off = (i, n) => Math.max(((n + 1) >> 1) - 1 - i, i - (n >> 1));
+    TABLE_SQ[WHITE][sq] = along(r, H) * 8 + c8; TABLE_SQ[BLACK][sq] = along(H - 1 - r, H) * 8 + c8;
+    PAWN_SQ[WHITE][sq] = pawnRow(r) * 8 + c8; PAWN_SQ[BLACK][sq] = pawnRow(H - 1 - r) * 8 + c8;
+    centerDist[sq] = off(r, H) + off(c, W);
+    centerDist8[sq] = Math.round(centerDist[sq] * 6 / Math.max(1, off(0, H) + off(0, W)));
+  }
+  const kingDist = (a, b) => Math.abs(ROW[a] - ROW[b]) + Math.abs(COL[a] - COL[b]);
+  const cheb = (a, b) => Math.max(Math.abs(ROW[a] - ROW[b]), Math.abs(COL[a] - COL[b]));
   const toKing = (k, sq) => (k < 0 ? 4 : cheb(k, sq)); // a middling distance when there is no one king
-  // Endgame piece-square values: knights, bishops and queens like the centre.
+  // Endgame piece-square values: knights, bishops, queens and amazons like the centre.
   const EG_PST = [];
-  for (let t = 0; t < 7; t++) {
-    EG_PST.push(new Int16Array(64));
-    for (let sq = 0; sq < 64; sq++) {
-      EG_PST[t][sq] = t === KNIGHT ? (3 - centerDist(sq)) * 5 : (t === BISHOP || t === QUEEN) ? (3 - centerDist(sq)) * 3 : 0;
+  for (let t = 0; t < 8; t++) {
+    EG_PST.push(new Int16Array(N));
+    for (let sq = 0; sq < N; sq++) {
+      EG_PST[t][sq] = t === KNIGHT ? (3 - centerDist8[sq]) * 5 : (t === BISHOP || t === QUEEN || t === AMAZON) ? (3 - centerDist8[sq]) * 3 : 0;
     }
   }
 
   // Scratch buffers reused by evaluate().
   // pawnAtt / kingZone hold a stamp: a square is marked when it equals the current evaluation's stamp,
   // which avoids clearing the arrays on every call.
-  const pawnAtt = [new Int32Array(64), new Int32Array(64)];
-  const kingZone = [new Int32Array(64), new Int32Array(64)];
+  const pawnAtt = [new Int32Array(N), new Int32Array(N)];
+  const kingZone = [new Int32Array(N), new Int32Array(N)];
   let evalStamp = 0;
-  const pawnsOnFile = [new Int8Array(8), new Int8Array(8)];
-  const whiteMaxRow = new Int8Array(8), blackMinRow = new Int8Array(8);
+  const pawnsOnFile = [new Int8Array(W), new Int8Array(W)];
+  const whiteMaxRow = new Int8Array(W), blackMinRow = new Int8Array(W);
   const E_BISHOPS = new Int32Array(2), E_MAT = new Int32Array(2), E_PAWNS = new Int32Array(2), E_QUEENS = new Int32Array(2);
   const E_ATT = new Int32Array(2), E_ATTACKERS = new Int32Array(2);
 
@@ -535,10 +561,10 @@ function CosmicChessModule() {
     const oneKingEach = pos.kingSq[0] >= 0 && pos.kingSq[1] >= 0;
     let bShade = -1, sameShade = false;
     const pa0 = pawnAtt[0], pa1 = pawnAtt[1], pf0 = pawnsOnFile[0], pf1 = pawnsOnFile[1];
-    for (let f = 0; f < 8; f++) { pf0[f] = 0; pf1[f] = 0; whiteMaxRow[f] = -1; blackMinRow[f] = 8; }
+    for (let f = 0; f < W; f++) { pf0[f] = 0; pf1[f] = 0; whiteMaxRow[f] = -1; blackMinRow[f] = H; }
 
     // Pass 1: material, game phase, pawn files and pawn attacks.
-    for (let sq = 0; sq < 64; sq++) {
+    for (let sq = 0; sq < N; sq++) {
       const p = b[sq];
       if (!p) continue;
       const t = typeOf(p), col = colorOf(p);
@@ -547,22 +573,22 @@ function CosmicChessModule() {
       mat[col] += VAL[t];
       if (t === PAWN) {
         pawns[col]++; heavy++;
-        const r = sq >> 3, c = sq & 7;
+        const r = ROW[sq], c = COL[sq];
         if (col === WHITE) {
           pf0[c]++; if (r > whiteMaxRow[c]) whiteMaxRow[c] = r;
-          if (c > 0) pa0[sq - 9] = stamp;
-          if (c < 7) pa0[sq - 7] = stamp;
+          if (c > 0) pa0[sq - W - 1] = stamp;
+          if (c < W - 1) pa0[sq - W + 1] = stamp;
         } else {
           pf1[c]++; if (r < blackMinRow[c]) blackMinRow[c] = r;
-          if (c > 0) pa1[sq + 7] = stamp;
-          if (c < 7) pa1[sq + 9] = stamp;
+          if (c > 0) pa1[sq + W - 1] = stamp;
+          if (c < W - 1) pa1[sq + W + 1] = stamp;
         }
-      } else if (t === ROOK || t === QUEEN) { heavy++; if (t === QUEEN) queens[col]++; }
+      } else if (t === ROOK || t === QUEEN || t === AMAZON) { heavy++; if (t !== ROOK) queens[col]++; }
       else {
         minors++;
         if (t === BISHOP) {
           bishops[col]++;
-          const shade = ((sq >> 3) + (sq & 7)) & 1;
+          const shade = (ROW[sq] + COL[sq]) & 1;
           sameShade = bShade === shade; bShade = shade;
         }
       }
@@ -581,40 +607,40 @@ function CosmicChessModule() {
     att[0] = att[1] = attackers[0] = attackers[1] = 0;
 
     // Pass 2: piece-square values, pawn structure, mobility, rooks, king shelter.
-    for (let sq = 0; sq < 64; sq++) {
+    for (let sq = 0; sq < N; sq++) {
       const p = b[sq];
       if (!p) continue;
       const t = typeOf(p), col = colorOf(p), sign = col === WHITE ? 1 : -1;
-      const idx = col === WHITE ? sq : sq ^ 56, r = sq >> 3, c = sq & 7;
+      const idx = t === PAWN ? PAWN_SQ[col][sq] : TABLE_SQ[col][sq], r = ROW[sq], c = COL[sq];
       if (t === PAWN) {
         mg += sign * (MG_VAL[PAWN] + PST[PAWN][idx]);
         eg += sign * (EG_VAL[PAWN] + PAWN_EG_ROW[idx >> 3]);
         const own = col === WHITE ? pf0 : pf1;
         if (own[c] > 1) { mg -= sign * 5; eg -= sign * 12; }
-        if ((c === 0 || !own[c - 1]) && (c === 7 || !own[c + 1])) { mg -= sign * 10; eg -= sign * 12; }
-        const f0 = c > 0 ? c - 1 : 0, f1 = c < 7 ? c + 1 : 7;
+        if ((c === 0 || !own[c - 1]) && (c === W - 1 || !own[c + 1])) { mg -= sign * 10; eg -= sign * 12; }
+        const f0 = c > 0 ? c - 1 : 0, f1 = c < W - 1 ? c + 1 : c;
         let passed = idx > 7; // not when stuck on the last row
         if (col === WHITE) { for (let f = f0; f <= f1; f++) if (blackMinRow[f] < r) { passed = false; break; } }
         else { for (let f = f0; f <= f1; f++) if (whiteMaxRow[f] > r) { passed = false; break; } }
         if (passed) {
-          const rr = col === WHITE ? 7 - r : r;
-          const front = col === WHITE ? sq - 8 : sq + 8;
+          const rr = 7 - (idx >> 3); // ranks advanced
+          const front = col === WHITE ? sq - W : sq + W;
           mg += sign * PASSED_MG[rr];
           let e = PASSED_EG[rr] + (((toKing(pos.kingSq[col ^ 1], front) * 5 - toKing(pos.kingSq[col], front) * 2) * rr / 3) | 0);
           if (b[front]) e -= (PASSED_EG[rr] / 3) | 0;
           eg += sign * e;
         }
       } else if (t === KING && pos.kingSq[col] < 0) {
-        const v = SPARE_KING + (3 - centerDist(sq)) * 8;
+        const v = SPARE_KING + (3 - centerDist8[sq]) * 8;
         mg += sign * v; eg += sign * v;
       } else if (t === KING) {
         mg += sign * KING_MG[idx]; eg += sign * KING_EG[idx];
-        if ((col === WHITE && r >= 6) || (col === BLACK && r <= 1)) {
-          const ownP = mkPiece(col, PAWN), step = col === WHITE ? -8 : 8;
-          for (let f = Math.max(0, c - 1); f <= Math.min(7, c + 1); f++) {
+        if ((col === WHITE && r >= H - 2) || (col === BLACK && r <= 1)) {
+          const ownP = mkPiece(col, PAWN), step = col === WHITE ? -W : W;
+          for (let f = Math.max(0, c - 1); f <= Math.min(W - 1, c + 1); f++) {
             const one = sq + step + (f - c), two = one + step;
             if (b[one] === ownP) continue;
-            mg -= sign * (two >= 0 && two < 64 && b[two] === ownP ? 8 : 20);
+            mg -= sign * (two >= 0 && two < N && b[two] === ownP ? 8 : 20);
           }
         }
       } else {
@@ -622,7 +648,7 @@ function CosmicChessModule() {
         eg += sign * (EG_VAL[t] + EG_PST[t][sq]);
         const enemyPA = col === WHITE ? pa1 : pa0, ekz = kingZone[col ^ 1];
         let mob = 0, hits = 0;
-        if (t === KNIGHT) {
+        if (t === KNIGHT || t === AMAZON) {
           const kt = KNIGHT_T[sq];
           for (let i = 0; i < kt.length; i++) {
             const to = kt[i], q = b[to];
@@ -630,7 +656,8 @@ function CosmicChessModule() {
             if (enemyPA[to] !== stamp) mob++;
             if (ekz[to] === stamp) hits++;
           }
-        } else {
+        }
+        if (t !== KNIGHT) {
           const d0 = t === BISHOP ? 4 : 0, d1 = t === ROOK ? 4 : 8;
           for (let d = d0; d < d1; d++) {
             const ray = RAYS[sq][d];
@@ -649,7 +676,7 @@ function CosmicChessModule() {
         if (t === ROOK) {
           const ownF = (col === WHITE ? pf0 : pf1)[c], oppF = (col === WHITE ? pf1 : pf0)[c];
           if (!ownF) { if (!oppF) { mg += sign * 25; eg += sign * 10; } else { mg += sign * 12; eg += sign * 6; } }
-          if ((col === WHITE && r === 1) || (col === BLACK && r === 6)) { mg += sign * 10; eg += sign * 20; }
+          if ((col === WHITE && r === 1) || (col === BLACK && r === H - 2)) { mg += sign * 10; eg += sign * 20; }
         }
       }
     }
@@ -672,7 +699,7 @@ function CosmicChessModule() {
       if (pawns[w] === 0 && Math.abs(diff) < 400) s = (s / 4) | 0;
       // Mop-up: help the stronger side drive a bare king to the edge and deliver mate.
       else if (Math.abs(diff) >= 300 && phase <= 8 && pawns[w ^ 1] === 0) {
-        const bonus = 10 * centerDist(pos.kingSq[w ^ 1]) + 4 * (14 - kingDist(pos.kingSq[w], pos.kingSq[w ^ 1]));
+        const bonus = 10 * centerDist[pos.kingSq[w ^ 1]] + 4 * (W + H - 2 - kingDist(pos.kingSq[w], pos.kingSq[w ^ 1]));
         s += w === WHITE ? bonus : -bonus;
       }
     }
@@ -681,16 +708,18 @@ function CosmicChessModule() {
 
   // ---- Static exchange evaluation: material won or lost by a capture sequence on one square ----
   function cheapestAttackerSq(b, sq, by) {
-    const r = sq >> 3, c = sq & 7;
+    const r = ROW[sq], c = COL[sq];
     const pr = by === WHITE ? r + 1 : r - 1;
-    if (pr >= 0 && pr < 8) {
+    if (pr >= 0 && pr < H) {
       const pp = mkPiece(by, PAWN);
-      if (c > 0 && b[pr * 8 + c - 1] === pp) return pr * 8 + c - 1;
-      if (c < 7 && b[pr * 8 + c + 1] === pp) return pr * 8 + c + 1;
+      if (c > 0 && b[pr * W + c - 1] === pp) return pr * W + c - 1;
+      if (c < W - 1 && b[pr * W + c + 1] === pp) return pr * W + c + 1;
     }
     const kn = mkPiece(by, KNIGHT), kt = KNIGHT_T[sq];
     for (let i = 0; i < kt.length; i++) if (b[kt[i]] === kn) return kt[i];
     let best = -1, bestV = 1e9;
+    const am = mkPiece(by, AMAZON);
+    for (let i = 0; i < kt.length; i++) if (b[kt[i]] === am) { best = kt[i]; bestV = SEE_VAL[AMAZON]; break; }
     for (let d = 0; d < 8; d++) {
       const ray = RAYS[sq][d];
       for (let i = 0; i < ray.length; i++) {
@@ -698,7 +727,7 @@ function CosmicChessModule() {
         if (!p) continue;
         if (colorOf(p) === by) {
           const t = typeOf(p);
-          const ok = t === QUEEN || (d < 4 ? t === ROOK : t === BISHOP) || (t === KING && i === 0);
+          const ok = t === QUEEN || t === AMAZON || (d < 4 ? t === ROOK : t === BISHOP) || (t === KING && i === 0);
           if (ok && SEE_VAL[t] < bestV) { best = ray[i]; bestV = SEE_VAL[t]; }
         }
         break;
@@ -715,7 +744,7 @@ function CosmicChessModule() {
     SEE_GAIN[0] = flags & F_EP ? SEE_VAL[PAWN] : seeVal(pos, b[to]);
     let onSquare = promo ? SEE_VAL[promo] : seeVal(pos, b[from]);
     remove(from);
-    if (flags & F_EP) remove(to + (pos.side === WHITE ? 8 : -8));
+    if (flags & F_EP) remove(to + (pos.side === WHITE ? W : -W));
     let side = pos.side ^ 1, d = 0;
     for (;;) {
       const s = cheapestAttackerSq(b, to, side);
@@ -735,11 +764,14 @@ function CosmicChessModule() {
   // ---- Search ----
   const MATE = 100000, INF = 1000000, MATE_BOUND = MATE - 1000, MAX_PLY = 100;
   const TT_BITS = 20, TT_SIZE = 1 << TT_BITS, TT_MASK = TT_SIZE - 1;
-  const ttKey = new Int32Array(TT_SIZE), ttMove = new Int32Array(TT_SIZE), ttScore = new Int32Array(TT_SIZE);
-  const ttDepth = new Int8Array(TT_SIZE), ttFlag = new Uint8Array(TT_SIZE); // flag 0 = empty, 1 exact, 2 lower, 3 upper
+  // The memory is shared between board sizes and wiped when another size starts using it.
+  const table = shared || { user: null, key: new Int32Array(TT_SIZE), move: new Int32Array(TT_SIZE), score: new Int32Array(TT_SIZE),
+    depth: new Int8Array(TT_SIZE), flag: new Uint8Array(TT_SIZE), modules: new Map(), histories: [] };
+  const ttKey = table.key, ttMove = table.move, ttScore = table.score, ttDepth = table.depth, ttFlag = table.flag; // flag 0 = empty, 1 exact, 2 lower, 3 upper
   const killers = [];
   for (let i = 0; i < 128; i++) killers.push([0, 0]);
-  const history = new Int32Array(16 * 64);
+  const history = new Int32Array(16 * N);
+  table.histories = [table.histories[0], ...table.histories.slice(1).slice(-4), history].filter(Boolean);
   const LMR = [];
   for (let d = 0; d < 64; d++) {
     LMR.push(new Int8Array(64));
@@ -753,10 +785,11 @@ function CosmicChessModule() {
   // one-move search never finishes. With 8 or more queens, or more than 20 pieces besides pawns, those
   // sequences are cut short; ordinary games (16 at most) search exactly as before.
   function setLimits(pos) {
+    if (table.user !== api) { if (table.user) ttFlag.fill(0); table.user = api; }
     let queens = 0, pieces = 0;
-    for (let sq = 0; sq < 64; sq++) {
+    for (let sq = 0; sq < N; sq++) {
       const t = typeOf(pos.board[sq]);
-      if (t === QUEEN) queens++;
+      if (t === QUEEN || t === AMAZON) queens++;
       if (t > PAWN) pieces++;
     }
     const level = queens >= 14 || pieces > 30 ? 2 : queens >= 8 || pieces > 20 ? 1 : 0;
@@ -781,7 +814,7 @@ function CosmicChessModule() {
     return { best, score };
   }
 
-  function clearTT() { ttFlag.fill(0); history.fill(0); }
+  function clearTT() { ttFlag.fill(0); table.histories.forEach(h => h.fill(0)); }
 
   function addHistory(i, bonus) {
     history[i] += bonus - ((history[i] * Math.abs(bonus)) / 16384 | 0);
@@ -802,7 +835,7 @@ function CosmicChessModule() {
     const k = killers[ply];
     if (m === k[0]) return 1800000;
     if (m === k[1]) return 1700000;
-    return history[pos.board[moveFrom(m)] * 64 + moveTo(m)];
+    return history[pos.board[moveFrom(m)] * N + moveTo(m)];
   }
 
   function pickNext(moves, scores, i) {
@@ -815,8 +848,9 @@ function CosmicChessModule() {
     return moves[i];
   }
 
+  const CLOCK_EVERY = N > 100 ? 127 : 2047; // positions between looks at the clock; big boards take longer over each one
   function timeUp() {
-    if ((++S.nodes & 2047) === 0 && Date.now() > S.deadline) S.stop = true;
+    if ((++S.nodes & CLOCK_EVERY) === 0 && Date.now() > S.deadline) S.stop = true;
     return S.stop;
   }
 
@@ -923,7 +957,7 @@ function CosmicChessModule() {
       legal++;
       const givesCheck = pos.inCheck();
       if (futile && quiet && !givesCheck && legal > 1) { pos.undoMove(); continue; }
-      const hIdx = pos.board[moveTo(m)] * 64 + moveTo(m);
+      const hIdx = pos.board[moveTo(m)] * N + moveTo(m);
       let s;
       if (legal === 1) s = -negamax(pos, depth - 1, -beta, -alpha, ply + 1, true);
       else {
@@ -950,8 +984,8 @@ function CosmicChessModule() {
           if (quiet) {
             if (k[0] !== m) { k[1] = k[0]; k[0] = m; }
             const bonus = Math.min(depth * depth, 1200);
-            addHistory(pos.board[moveFrom(m)] * 64 + moveTo(m), bonus);
-            for (const q of quiets) addHistory(pos.board[moveFrom(q)] * 64 + moveTo(q), -bonus);
+            addHistory(pos.board[moveFrom(m)] * N + moveTo(m), bonus);
+            for (const q of quiets) addHistory(pos.board[moveFrom(q)] * N + moveTo(q), -bonus);
           }
           break;
         }
@@ -1406,20 +1440,58 @@ function CosmicChessModule() {
     return known.has(placeKey(play(moves.concat(uci))));
   }
 
-  return {
+  // Both armies lined up to fit this size, as an array of squares: the normal starting position on 8 by 8.
+  // Wider boards get more knights and bishops; boards too low for pawns get fewer pieces, so nobody starts in check.
+  function lineUp() {
+    const b = new Array(N).fill(0), mid = W >> 1;
+    const both = (r, c, t) => { b[(H - 1 - r) * W + c] = mkPiece(WHITE, t); b[r * W + c] = mkPiece(BLACK, t); };
+    if (H < 3) { // a strip: White at one end and Black at the other
+      if (W < 4) return b;
+      [KING, ROOK].forEach((t, i) => { b[(H - 1) * W + i] = mkPiece(WHITE, t); b[W - 1 - i] = mkPiece(BLACK, t); });
+      return b;
+    }
+    const wing = i => (i === 0 ? ROOK : H < 4 ? 0 : i % 2 ? KNIGHT : BISHOP); // i squares in from the edge
+    for (let c = 0; c < W; c++) {
+      const t = c === mid ? KING : c === mid - 1 ? QUEEN : wing(c < mid ? c : W - 1 - c);
+      if (t) both(0, c, t);
+      if (H > 3) both(1, c, PAWN);
+    }
+    return b;
+  }
+
+  // The module for another size of board. The last few sizes used are kept.
+  function sized(w, h) {
+    if (w === W && h === H) return api;
+    if (w === table.main.W && h === table.main.H) return table.main;
+    const key = w + 'x' + h, kept = table.modules, found = kept.get(key) || CosmicChessModule(w, h, table);
+    kept.delete(key); kept.set(key, found);
+    if (kept.size > 4) kept.delete(kept.keys().next().value);
+    return found;
+  }
+  function forFen(fen) {
+    const size = sizeOf(fen);
+    if (!size) throw new Error('Bad FEN: ' + fen);
+    return sized(size[0], size[1]);
+  }
+
+  const api = {
+    W, H, MAX_SIDE, sized, forFen, sizeOf, position: fen => new (forFen(fen).Position)(fen), uciParts, lineUp,
     MATE_BOUND, VAL, VICTIM, analyze, settled, compare, sacrifice, isBookMove, see,
-    WHITE, BLACK, PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING, F_CAP, F_EP, F_CASTLE,
+    WHITE, BLACK, PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING, AMAZON, F_CAP, F_EP, F_CASTLE,
     START_FEN, Position, think, perft, evaluate, clearTT, toUci, sqName, sqFromName,
     moveFrom, moveTo, movePromo, moveFlags, colorOf, typeOf,
   };
+  if (!shared) table.main = api;
+  return api;
 }
 
 // Runs inside the Web Worker.
-function cosmicWorkerMain(C) {
+function cosmicWorkerMain(main) {
   self.onmessage = e => {
     const d = e.data;
-    if (d.type === 'clear') { C.clearTT(); return; }
+    if (d.type === 'clear') { main.clearTT(); return; }
     try {
+      const C = main.forFen(d.startFen); // the engine for this size of board
       const pos = new C.Position(d.startFen);
       for (const u of d.moves) {
         const m = pos.moveFromUci(u);
