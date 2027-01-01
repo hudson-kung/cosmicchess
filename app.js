@@ -669,16 +669,52 @@
     const why = whyOf(j);
     return [why.reply && ['reply', why.reply], why.best && ['better', why.best]].filter(Boolean);
   }
+  // An arrow between the middles of two squares. A knight's jump bends: the long way first, then the short one.
+  function arrowPoints([x1, y1], [x2, y2], bend) {
+    const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1, w = 0.09, s = 0.3; // starts a little off the middle, and its head ends just before it
+    const write = (ox, oy, [ux, uy], [vx, vy], pts) => pts.map(([a, b]) => `${(ox + ux * a + vx * b).toFixed(3)},${(oy + uy * a + vy * b).toFixed(3)}`).join(' ');
+    if (bend && Math.abs(dx * dy) === 2) {
+      const wide = Math.abs(dx) === 2, u = wide ? [dx / 2, 0] : [0, dy / 2], v = wide ? [0, dy] : [dx, 0], h = 0.48;
+      return write(x1, y1, u, v, [[s, -w], [2 + w, -w], [2 + w, h], [2.25, h], [2, 0.9], [1.75, h], [2 - w, h], [2 - w, w], [s, w]]);
+    }
+    const e = len - 0.1, h = e - 0.42;
+    return write(x1, y1, [dx / len, dy / len], [-dy / len, dx / len], [[s, -w], [h, -w], [h, -0.25], [e, 0], [h, 0.25], [h, w], [s, w]]);
+  }
   function renderArrows() {
-    const { W, H } = G.pos, svg = $('arrows');
+    const { W, H } = G.pos, svg = $('arrows'), shape = (cls, points) => `<polygon class="${cls}" points="${points}"/>`;
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     svg.innerHTML = reviewArrows().map(([cls, { uci, san }]) => {
       const { from, to } = uciSquares(uci), n = spanOfSan(san);
-      const [x1, y1] = bigMiddle(from, n), [x2, y2] = bigMiddle(to, n), len = Math.hypot(x2 - x1, y2 - y1) || 1;
-      const ux = (x2 - x1) / len, uy = (y2 - y1) / len, at = (a, b) => `${(x1 + ux * a - uy * b).toFixed(3)},${(y1 + uy * a + ux * b).toFixed(3)}`;
-      const s = 0.3, e = len - 0.1, h = e - 0.42; // starts a little off the middle, and its head ends just before it
-      return `<polygon class="${cls}" points="${[at(s, -0.09), at(h, -0.09), at(h, -0.25), at(e, 0), at(h, 0.25), at(h, 0.09), at(s, 0.09)].join(' ')}"/>`;
-    }).join('');
+      return shape(cls, arrowPoints(bigMiddle(from, n), bigMiddle(to, n), false));
+    }).join('') + [...drawn.arrows.values(), ...(drawing && drawing.to >= 0 && drawing.to !== drawing.from ? [drawing] : [])]
+      .map(a => shape('draw-' + a.color, arrowPoints(bigMiddle(a.from, 1), bigMiddle(a.to, 1), true))).join('');
+  }
+
+  // ---------------- Your own arrows and highlighted squares ----------------
+  // Right-click a square to highlight it, or drag with the right button to draw an arrow. The same again takes it away,
+  // and a left click clears them all. Shift, Ctrl and Alt give other colours.
+  const drawn = { arrows: new Map(), squares: new Map() }; // 'from-to' -> { from, to, color }, square -> colour
+  let drawing = null; // the arrow being drawn: { from, to, color }
+  const drawColor = e => (e.shiftKey ? 'green' : e.ctrlKey ? 'red' : e.altKey ? 'blue' : 'orange');
+  function clearDrawn() {
+    drawing = null;
+    if (!drawn.arrows.size && !drawn.squares.size) return false;
+    drawn.arrows.clear(); drawn.squares.clear();
+    return true;
+  }
+  function finishDrawing() {
+    const { from, to, color } = drawing;
+    drawing = null;
+    if (to < 0) { renderArrows(); return false; } // let go outside the board
+    if (from === to) {
+      if (G.premoves.length) return false; // a right click takes premoves back
+      if (drawn.squares.get(to) === color) drawn.squares.delete(to); else drawn.squares.set(to, color);
+    } else {
+      const key = from + '-' + to, was = drawn.arrows.get(key);
+      if (was && was.color === color) drawn.arrows.delete(key); else drawn.arrows.set(key, { from, to, color });
+    }
+    renderSquares();
+    return from !== to;
   }
 
   // Stepping through a game: the last move only, with its explanation and the better move.
@@ -878,6 +914,7 @@
       if (chosen.includes(sq)) el.classList.add('sel');
       if (G.hint && G.hint.has(sq)) el.classList.add('hint');
       if (sq === checkSq && !megaCheck) el.classList.add('check');
+      if (drawn.squares.has(sq)) el.classList.add('drawn', 'draw-' + drawn.squares.get(sq));
       if (dotSet.has(sq)) {
         const dot = document.createElement('div');
         dot.className = 'dot' + (takes(sq) ? ' cap' : '');
@@ -1172,6 +1209,7 @@
 
   // ---------------- Game flow ----------------
   function newGame() {
+    clearDrawn();
     dropReview();
     cancelEngine();
     botEngine.clear();
@@ -1222,6 +1260,7 @@
   }
 
   function goToMenu() {
+    clearDrawn();
     dropReview();
     cancelEngine();
     G.gameId++;
@@ -1357,6 +1396,7 @@
     if (matching() || online()) return;
     if (both()) { goTo(G.uci.length - 1); return; }
     if ($('undoBtn').disabled) return;
+    clearDrawn();
     cancelEngine();
     hidePromo();
     let poppedPlayer = false;
@@ -1417,6 +1457,7 @@
     if (!both() || !G.started) return;
     ply = Math.max(0, Math.min(ply, lineUci().length));
     if (ply === G.uci.length) return;
+    clearDrawn();
     hidePromo();
     if (ply === G.uci.length + 1) { // one step forward: play it like a move, with animation and sound
       applyMove(G.pos.moveFromUci(G.future[0].uci));
@@ -1468,6 +1509,7 @@
   }
   // Back to the end of the game, as it was before the review.
   function endReview() {
+    clearDrawn();
     const same = lineUci().join(' ') === G.review.uci.join(' '), back = dropReview();
     hidePromo();
     if (!same) { resetReview(0); G.analysis = back.analysis; G.marks = back.marks; } // other moves were tried
@@ -2154,8 +2196,18 @@
     el.style.top = (e.clientY - r.top - size * (half + oy)) + 'px';
   }
 
+  let drewArrow = false; // the right button was let go after drawing, so it isn't a click that takes premoves back
   board.addEventListener('pointerdown', e => {
     if (G.edit) { editDown(e); return; }
+    drewArrow = false;
+    if (e.button === 2 && $('promo').hidden && !drag) {
+      const sq = sqFromPoint(e.clientX, e.clientY);
+      if (sq < 0) return;
+      drawing = { from: sq, to: sq, color: drawColor(e) };
+      board.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (e.button === 0 && clearDrawn()) renderSquares();
     if (e.button !== 0 || !$('promo').hidden) return;
     if (!playerTurn() && !premoving()) return;
     const sq = sqFromPoint(e.clientX, e.clientY);
@@ -2178,6 +2230,11 @@
 
   board.addEventListener('pointermove', e => {
     if (G.edit) { editMove(e); return; }
+    if (drawing) {
+      const to = sqFromPoint(e.clientX, e.clientY);
+      if (to !== drawing.to) { drawing.to = to; renderArrows(); }
+      return;
+    }
     if (!drag) return;
     if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4) return;
     drag.moved = true; drag.last = e;
@@ -2195,6 +2252,10 @@
 
   function endDrag(e, cancelled) {
     if (G.edit) { editUp(e, cancelled); return; }
+    if (drawing) {
+      if (cancelled) { drawing = null; renderArrows(); } else drewArrow = finishDrawing();
+      return;
+    }
     if (!drag) return;
     const d = drag;
     drag = null;
@@ -2213,7 +2274,7 @@
   }
   board.addEventListener('pointerup', e => endDrag(e, false));
   board.addEventListener('pointercancel', e => endDrag(e, true));
-  board.addEventListener('contextmenu', e => { e.preventDefault(); if (!G.edit) clearPremoves(); });
+  board.addEventListener('contextmenu', e => { e.preventDefault(); if (!G.edit && !drewArrow) clearPremoves(); });
 
   // ---------------- Controls ----------------
   function renderBotList() {
@@ -2505,7 +2566,7 @@
   $('modalStats').addEventListener('click', goToMoment);
   $('coach').addEventListener('click', goToMoment);
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { $('modal').hidden = true; $('themePop').hidden = true; if (!clip.job) closeClip(); closeBotMaker(); closeHistory(); $('matchModal').hidden = true; deselect(); clearPremoves(); }
+    if (e.key === 'Escape') { $('modal').hidden = true; $('themePop').hidden = true; if (!clip.job) closeClip(); closeBotMaker(); closeHistory(); $('matchModal').hidden = true; deselect(); clearPremoves(); if (clearDrawn()) renderSquares(); }
     const typing = /^(TEXTAREA|INPUT|SELECT)$/.test((e.target && e.target.tagName) || '');
     if (both() && G.started && !typing && $('modal').hidden && $('clipModal').hidden && $('histModal').hidden) {
       const step = { ArrowLeft: G.uci.length - 1, ArrowRight: G.uci.length + 1, Home: 0, End: lineUci().length }[e.key];

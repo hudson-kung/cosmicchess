@@ -467,6 +467,13 @@ button.small { padding: 6px 10px; font-size: 13px; }
 .arrows polygon { opacity: 0.82; }
 .arrows .better { fill: #81b64c; }
 .arrows .reply { fill: #e0453a; }
+/* Your own arrows and highlighted squares */
+.draw-orange { --draw: #f5a623; }
+.draw-green { --draw: #6fb52c; }
+.draw-red { --draw: #e5483b; }
+.draw-blue { --draw: #3d9be9; }
+.arrows [class^="draw-"] { fill: var(--draw); }
+.sq.drawn::after { content: ""; position: absolute; inset: 0; background: var(--draw); opacity: 0.72; animation: none; }
 .moments-title { margin: 0 0 8px; font-size: 14px; text-align: left; }
 .moments { display: flex; flex-direction: column; gap: 6px; max-height: 250px; overflow-y: auto; margin: 0 0 16px; }
 .modal-card .moment { display: flex; align-items: flex-start; gap: 4px; width: 100%; flex: none; margin: 0; padding: 8px 10px; text-align: left; font-size: 13px; font-weight: 400; line-height: 1.4; color: var(--muted); white-space: normal; }
