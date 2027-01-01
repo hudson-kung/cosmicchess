@@ -623,7 +623,8 @@
     const fair = materialLead(line, j) < 300 || (played > C.MATE_BOUND && played >= bestS);
     if (isBook(line, j)) cls = 'book';
     else if (A.legalCount === 1) cls = 'forced';
-    else if (loss <= 0.04 && winProb(played) >= 0.45 && fair && (sac = sacrificeOf(line, j))) cls = 'brilliant';
+    // A sacrifice may fall a little short of the engine's first choice: many sound ones do.
+    else if (loss <= 0.07 && winProb(played) >= 0.45 && fair && (sac = sacrificeOf(line, j))) cls = 'brilliant';
     else if (isBest && onlyMove && winProb(bestS) >= 0.35 && !isRecapture(line, j)) cls = 'great';
     else if (isBest) cls = 'best';
     else if (loss <= 0.02) cls = 'excellent';
