@@ -12,16 +12,31 @@
   <header class="topbar">
     <h1><span class="logo">♞</span> Cosmic Chess</h1>
     <div class="top-actions">
-      <label class="switch" title="Show a rating on every move: brilliant, best, mistake, blunder…">
-        <input type="checkbox" id="marksToggle" role="switch">
-        <span class="track"><span class="thumb"></span></span>
-        <span>Move markers</span>
-      </label>
-      <label class="switch" id="customMarksSwitch" title="Adds two extra ratings: Spectacular (even better than brilliant) and Catastrophe (even worse than a blunder)">
-        <input type="checkbox" id="customMarksToggle" role="switch">
-        <span class="track"><span class="thumb"></span></span>
-        <span>Custom move markers</span>
-      </label>
+      <div class="pop-anchor">
+        <button id="setBtn" class="ghost small" title="Move markers, arrows and the move guide" aria-haspopup="true">⚙️ Settings</button>
+        <div class="set-pop" id="setPop" hidden>
+          <label class="switch">
+            <input type="checkbox" id="marksToggle" role="switch">
+            <span><b>Move markers</b><small>A rating on every move: brilliant, best, mistake, blunder…</small></span>
+            <span class="track"><span class="thumb"></span></span>
+          </label>
+          <label class="switch">
+            <input type="checkbox" id="customMarksToggle" role="switch">
+            <span><b>Custom move markers</b><small>Adds Spectacular and Catastrophe</small></span>
+            <span class="track"><span class="thumb"></span></span>
+          </label>
+          <label class="switch">
+            <input type="checkbox" id="arrowsToggle" role="switch">
+            <span><b>Auto arrows</b><small>In a review: green for the better move, red for the reply to watch out for</small></span>
+            <span class="track"><span class="thumb"></span></span>
+          </label>
+          <label class="switch">
+            <input type="checkbox" id="guideToggle" role="switch">
+            <span><b>Move guide</b><small>In a review: explains each move and the better one</small></span>
+            <span class="track"><span class="thumb"></span></span>
+          </label>
+        </div>
+      </div>
       <button id="histBtn" class="ghost small" title="See the games you have played">📜 History</button>
       <button id="clipBtn" class="ghost small" title="Turn a game into a video">🎬 Make a clip</button>
       <div class="pop-anchor">

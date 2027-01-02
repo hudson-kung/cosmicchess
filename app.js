@@ -313,6 +313,8 @@
     pieces: Object.hasOwn(PIECE_SETS, store.get('pieces', '')) ? store.get('pieces', '') : 'classic',
     theme: Object.hasOwn(THEMES, store.get('theme', '')) ? store.get('theme', '') : 'cosmic',
     customMarks: store.get('customMarks', false),
+    autoArrows: store.get('autoArrows', true), // the arrows a review draws by itself
+    guide: store.get('guide', true), // the explanations in a review
     // Bot vs bot: mode is the setup choice; watch holds { [WHITE]: botIndex, [BLACK]: botIndex } during a match.
     mode: store.get('mode', 'play'),
     watchPick: (() => {
@@ -661,12 +663,13 @@
     return mk && mk.why;
   }
   const boldMoves = t => escapeHtml(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+  const REVIEW_SWITCHES = [['arrowsToggle', 'autoArrows'], ['guideToggle', 'guide']];
   const KEY_MARKS = ['brilliant', 'great', 'miss', 'mistake', 'blunder'];
   const isKeyMove = j => !!G.marks[j] && KEY_MARKS.includes(G.marks[j].cls);
   // The arrows of a review: the better move in green, and the answer that punishes the one played in red.
   function reviewArrows() {
     const j = G.uci.length - 1;
-    if (!both() || !G.started || !G.markersOn || j < 0 || !G.marks[j]) return [];
+    if (!both() || !G.started || !G.markersOn || !G.autoArrows || j < 0 || !G.marks[j]) return [];
     const why = whyOf(j);
     return [why.reply && ['reply', why.reply], why.best && ['better', why.best]].filter(Boolean);
   }
@@ -720,19 +723,19 @@
 
   // Stepping through a game: the last move only, with its explanation and the better move.
   function reviewCard() {
-    const j = G.uci.length - 1, mk = G.marks[j], why = whyOf(j);
+    const j = G.uci.length - 1, mk = G.marks[j], why = G.guide && whyOf(j);
     const next = lineUci().findIndex((u, k) => k > j && isKeyMove(k));
     const more = next < 0 ? '' : `<button type="button" class="small" data-go="${next + 1}">Next key moment ▶</button>`;
-    if (j < 0) return (lineUci().length ? '<div class="why">Step through the game with ▶ to see each move explained.</div>' : '') + more;
-    return coachRow(j, true) + (mk && why.text ? `<div class="why">${boldMoves(why.text)}</div>` : '') +
-      (mk && why.better ? `<div class="why better"><i>Better</i>${boldMoves(why.better)}</div>` : '') + more;
+    if (j < 0) return (G.guide && lineUci().length ? '<div class="why">Step through the game with ▶ to see each move explained.</div>' : '') + more;
+    return coachRow(j, G.guide) + (why && why.text ? `<div class="why">${boldMoves(why.text)}</div>` : '') +
+      (why && why.better ? `<div class="why better"><i>Better</i>${boldMoves(why.better)}</div>` : '') + more;
   }
   // The key moments of the game, for the review window.
   function keyMoments() {
     const first = +G.startFen.split(' ')[5] || 1, off = startSide() === BLACK ? 1 : 0, sans = lineSan();
     const rows = sans.map((san, j) => {
       if (!isKeyMove(j)) return '';
-      const why = whyOf(j), n = first + ((j + off) >> 1);
+      const why = G.guide ? whyOf(j) : { text: '', better: '' }, n = first + ((j + off) >> 1);
       return `<button type="button" class="moment" data-go="${j + 1}">${badgeHtml(markCls(G.marks[j]))}<span><b>${n}${sideAt(j) === BLACK ? '…' : '.'} ${san}</b> ${boldMoves(why.text)}${
         why.better ? `<span class="better"><i>Better</i>${boldMoves(why.better)}</span>` : ''}</span></button>`;
     }).join('');
@@ -755,7 +758,7 @@
   function renderCoach() {
     const n = G.uci.length;
     const review = both() && G.started;
-    $('coach').classList.toggle('reviewing', review && !!lineUci().length);
+    $('coach').classList.toggle('reviewing', review && G.guide && !!lineUci().length);
     $('coach').innerHTML = puzzling() ? '' : review ? reviewCard() : [n - 2, n - 1].filter(j => j >= 0).map(coachRow).join('');
   }
 
@@ -2506,11 +2509,17 @@
     document.body.classList.toggle('no-marks', !G.markersOn);
     $('customMarksToggle').checked = G.customMarks;
     $('customMarksToggle').disabled = !G.markersOn;
+    for (const [id, key] of REVIEW_SWITCHES) { $(id).checked = G[key]; $(id).disabled = !G.markersOn; }
   }
   $('marksToggle').addEventListener('change', e => {
     G.markersOn = e.target.checked;
     store.set('markers', G.markersOn);
     applyMarkersSetting();
+    renderReview();
+  });
+  for (const [id, key] of REVIEW_SWITCHES) $(id).addEventListener('change', e => {
+    G[key] = e.target.checked;
+    store.set(key, G[key]);
     renderReview();
   });
   $('customMarksToggle').addEventListener('change', e => {
@@ -2567,8 +2576,8 @@
   $('modalStats').addEventListener('click', goToMoment);
   $('coach').addEventListener('click', goToMoment);
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { $('modal').hidden = true; $('themePop').hidden = true; if (!clip.job) closeClip(); closeBotMaker(); closeHistory(); $('matchModal').hidden = true; deselect(); clearPremoves(); if (clearDrawn()) renderSquares(); }
-    const typing = /^(TEXTAREA|INPUT|SELECT)$/.test((e.target && e.target.tagName) || '');
+    if (e.key === 'Escape') { $('modal').hidden = true; $('themePop').hidden = $('setPop').hidden = true; if (!clip.job) closeClip(); closeBotMaker(); closeHistory(); $('matchModal').hidden = true; deselect(); clearPremoves(); if (clearDrawn()) renderSquares(); }
+    const typing = /^(TEXTAREA|INPUT|SELECT)$/.test((e.target && e.target.type !== 'checkbox' && e.target.tagName) || '');
     if (both() && G.started && !typing && $('modal').hidden && $('clipModal').hidden && $('histModal').hidden) {
       const step = { ArrowLeft: G.uci.length - 1, ArrowRight: G.uci.length + 1, Home: 0, End: lineUci().length }[e.key];
       if (step != null) { e.preventDefault(); goTo(step); }
@@ -2605,8 +2614,13 @@
     }
     applyTheme();
   });
-  $('themeBtn').onclick = () => { $('themePop').hidden = !$('themePop').hidden; };
-  document.addEventListener('pointerdown', e => { if (!e.target.closest('.pop-anchor')) $('themePop').hidden = true; });
+  // The Settings and Board style menus: opening one, or clicking anywhere else, closes the other.
+  const MENUS = [['setBtn', 'setPop'], ['themeBtn', 'themePop']];
+  for (const [btn, pop] of MENUS) $(btn).onclick = () => { $(pop).hidden = !$(pop).hidden; };
+  document.addEventListener('pointerdown', e => {
+    const at = e.target.closest('.pop-anchor');
+    for (const [, pop] of MENUS) if (!at || !at.contains($(pop))) $(pop).hidden = true;
+  });
   applyTheme();
 
   // ---------------- Clip maker: a PGN becomes a video ----------------

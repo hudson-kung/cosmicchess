@@ -62,9 +62,9 @@ body {
   position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
   background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4); transition: transform 0.2s;
 }
-.switch input:checked + .track { background: var(--accent-2); }
-.switch input:checked + .track .thumb { transform: translateX(16px); }
-.switch input:focus-visible + .track { outline: 2px solid #fff; outline-offset: 2px; }
+.switch input:checked ~ .track { background: var(--accent-2); }
+.switch input:checked ~ .track .thumb { transform: translateX(16px); }
+.switch input:focus-visible ~ .track { outline: 2px solid #fff; outline-offset: 2px; }
 .switch:hover { background: rgba(255, 255, 255, 0.06); }
 .switch:has(input:disabled) { opacity: 0.45; cursor: not-allowed; }
 .switch:has(input:disabled):hover { background: none; }
@@ -601,11 +601,14 @@ button.small { padding: 6px 10px; font-size: 13px; }
 .mini.row i:nth-child(4n) { background: var(--dark); }
 .mini .pc { width: 86%; height: 86%; }
 
-@media (min-width: 1001px) and (max-width: 1140px) {
-  /* One row still fits when these two show only their icon. */
-  #fsBtn, #soundBtn { box-sizing: border-box; width: 38px; padding-left: 10px; padding-right: 10px; overflow: clip; overflow-clip-margin: content-box; white-space: nowrap; text-align: left; }
-  #fsBtn { width: 35px; }
+/* The Settings menu */
+.set-pop {
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 30; padding: 6px; border-radius: 16px; width: 320px;
+  background: #1a1d3f; border: 1px solid var(--panel-border); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
 }
+.set-pop[hidden] { display: none; }
+.set-pop .switch { display: flex; justify-content: space-between; gap: 14px; padding: 10px; border: 0; white-space: normal; }
+.set-pop small { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
 @media (max-width: 1000px) {
   .topbar, .top-actions { flex-wrap: wrap; }
   .topbar { gap: 8px; padding: 8px 12px; }
@@ -613,6 +616,7 @@ button.small { padding: 6px 10px; font-size: 13px; }
 }
 @media (max-width: 760px) {
   .pop-anchor { position: static; }
+  .set-pop { left: 12px; right: 12px; top: calc(100% + 4px); width: auto; }
   .theme-pop { left: 12px; right: 12px; top: calc(100% + 4px); grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .theme-pop [data-pieces] { grid-column: span 2; }
 }
